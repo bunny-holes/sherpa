@@ -228,10 +228,11 @@ printf '%s' "$raw" | grep -Eq '^sherpa [0-9]+\.[0-9]+\.[0-9]+$' \
   || fail "reason=version_format_broken output=$raw"
 cli_version="$(printf '%s' "$raw" | awk '{print $2}')"
 
-# 빌드한 코어를 DEBUG 앱 시험 호스트가 띄운다(§13.3): 중계 셋의 MCP 세션과, 앱이 여는 채팅 채널. 채팅 쪽은
-# 제공자에 묻기 전에 코어가 답하는 것만 보므로 아무것도 나가지 않는다.
-readonly APP_CORE_TESTS="servesThreeConcurrentMCPClientsThroughTheBuiltCore servesChatChannelsThroughTheBuiltCore"
-log info "check:app-core:start" "filter=ThroughTheBuiltCore tests=2"
+# 빌드한 코어를 DEBUG 앱 시험 호스트가 띄운다(§13.3): 중계 셋의 MCP 세션, 앱이 여는 채팅 채널, 그 채널 위의 채팅
+# 세션. 채널 시험은 제공자에 묻기 전에 코어가 답하는 것만 보고, 세션 시험의 요청은 아무도 듣지 않는 루프백 포트로
+# 가므로 이 Mac 밖으로 나가는 것이 없다.
+readonly APP_CORE_TESTS="servesThreeConcurrentMCPClientsThroughTheBuiltCore servesChatChannelsThroughTheBuiltCore runsAChatSessionThroughTheBuiltCore"
+log info "check:app-core:start" "filter=ThroughTheBuiltCore tests=3"
 integration_log="$(mktemp)"
 if ! SHERPA_INTEGRATION_CORE="$binary" SHERPA_INTEGRATION_VERSION="$cli_version" \
   swift test --skip-build --package-path "$APP_PACKAGE" --filter ThroughTheBuiltCore >"$integration_log" 2>&1; then
@@ -239,7 +240,7 @@ if ! SHERPA_INTEGRATION_CORE="$binary" SHERPA_INTEGRATION_VERSION="$cli_version"
   rm -f "$integration_log"
   fail "reason=app_core_integration_failed"
 fi
-# 걸러진 시험이 없어도 swift test 는 0 으로 끝난다. 이름이 바뀐 시험이 말없이 빠지지 않도록 둘이 돌아 통과했는지 본다.
+# 걸러진 시험이 없어도 swift test 는 0 으로 끝난다. 이름이 바뀐 시험이 말없이 빠지지 않도록 셋이 돌아 통과했는지 본다.
 for name in $APP_CORE_TESTS; do
   if ! grep -qF "Test $name() passed" "$integration_log"; then
     rm -f "$integration_log"
@@ -247,7 +248,7 @@ for name in $APP_CORE_TESTS; do
   fi
 done
 rm -f "$integration_log"
-log info "check:app-core:success" "filter=ThroughTheBuiltCore tests=2"
+log info "check:app-core:success" "filter=ThroughTheBuiltCore tests=3"
 
 [ "$("$SHERPA_APPLE_BIN" --version)" = "sherpa-apple $cli_version" ] \
   || fail "reason=helper_version_mismatch cli=$cli_version"

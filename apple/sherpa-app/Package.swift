@@ -49,16 +49,17 @@ let package = Package(
             ]
         ),
         // The app's side of the in-app chat (ADR-0012): the provider API keys and the key of the
-        // saved chats in the data protection keychain, the messages of a chat channel, and the
-        // sealed files of the saved chats. No AppKit.
+        // saved chats in the data protection keychain, the messages of a chat channel, the sealed
+        // files of the saved chats, and the session that runs one chat over the server's chat
+        // channels. No AppKit.
         .target(
             name: "SherpaAppChat",
-            dependencies: ["SherpaAppConnection"],
+            dependencies: ["SherpaAppConnection", "SherpaAppServer"],
             linkerSettings: [.linkedFramework("Security")]
         ),
         .executableTarget(
             name: "SherpaAppTestHost",
-            dependencies: ["SherpaAppConnection", "SherpaAppServer", "SherpaAppPlanner"]
+            dependencies: ["SherpaAppConnection", "SherpaAppServer", "SherpaAppPlanner", "SherpaAppChat"]
         ),
         .executableTarget(name: "SherpaFakeCore", dependencies: ["SherpaAppConnection", workerProtocol]),
         .executableTarget(name: "SherpaFakeApp", dependencies: ["SherpaAppConnection"]),
@@ -70,7 +71,10 @@ let package = Package(
             name: "SherpaAppServerTests",
             dependencies: ["SherpaAppServer", "SherpaAppConnection", workerProtocol]
         ),
-        .testTarget(name: "SherpaAppChatTests", dependencies: ["SherpaAppChat"]),
+        .testTarget(
+            name: "SherpaAppChatTests",
+            dependencies: ["SherpaAppChat", "SherpaAppConnection", "SherpaAppServer"]
+        ),
         // Starts the programs above as `swift build` wrote them (contract §13.2).
         .testTarget(name: "SherpaAppProcessTests", dependencies: ["SherpaAppConnection"]),
     ]
