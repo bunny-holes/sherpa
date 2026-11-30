@@ -692,6 +692,14 @@ func quotedPathsReachTheShellAsOneUnchangedWord(_ shell: String) {
     #expect((fcntl(second, F_GETFD) & FD_CLOEXEC) != 0)
 }
 
+/// A word whose expansion says whether descriptor `number` is open in the shell that expands
+/// it. It asks with a file test, not with a redirection: bash keeps the descriptor a
+/// redirection replaces at the lowest free number from 10 on, so `: >&10` succeeds in a shell
+/// that inherited nothing. For `/bin/sh` only: zsh holds a descriptor of its own at 10.
+private func descriptorState(_ number: Int32) -> String {
+    "$(if [ -e /dev/fd/\(number) ]; then echo open; else echo closed; fi)"
+}
+
 @Test func printedByShellClosesParentDescriptorsByDefault() throws {
     // Open a pipe intentionally without FD_CLOEXEC and verify the spawned shell
     // does not inherit it across exec because POSIX_SPAWN_CLOEXEC_DEFAULT is set.
@@ -701,6 +709,14 @@ func quotedPathsReachTheShellAsOneUnchangedWord(_ shell: String) {
         close(probe[0])
         close(probe[1])
     }
-    let script = "$(if : >&\(probe[1]) 2>/dev/null; then echo leaked; else echo closed; fi)"
-    #expect(printedByShell("/bin/sh", script) == "closed")
+    #expect(printedByShell("/bin/sh", descriptorState(probe[1])) == "closed")
+}
+
+/// The question itself, at numbers a shell uses for descriptors of its own. The pipe above gets
+/// whichever numbers are free, 10 among them while other tests hold the lower ones.
+@Test(arguments: [3, 4, 9, 10, 11, 255] as [Int32])
+func asksWhetherADescriptorIsOpenWithoutMeetingOneOfTheShell(_ number: Int32) {
+    #expect(printedByShell("/bin/sh", descriptorState(number)) == "closed")
+    // Standard output is open in every shell, so the question can also answer `open`.
+    #expect(printedByShell("/bin/sh", descriptorState(STDOUT_FILENO)) == "open")
 }
