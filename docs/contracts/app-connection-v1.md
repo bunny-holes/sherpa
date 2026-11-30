@@ -17,7 +17,9 @@ manner: "경계마다 규칙을 먼저 쓰고 근거를 괄호로 붙인다. 시
 다음 몫이 채널 종류 `chat` 과 그 첫 메시지인 모델 목록(§7.11)을 더했다. 종류를 더한 것이라 `mux` 는 3 그대로다. 같은
 판에서 단계 4 의 AI SDK 울타리가 시작 때의 셋째 거부(§7.1)와 그 로그 줄(§12)을 더했고, 이어서 글 차례와 모델이
 부르는 도구(§7.11)가 메시지를 더했다. 2026-11-30 에 코어가 대화 상태를 그것을 돌려보내는 `resume` 의 본문 길이로 재도록
-고쳤다(§7.4, §7.11 "대화 상태", bunny-holes/sherpa#67). 그 밖의 규칙은 앞 판 그대로이고, 본문에 "1판" 으로 적은 범위(작업자, 도구 목록, 믿는 범위 등)도 3판에 그대로 이어진다.
+고쳤다(§7.4, §7.11 "대화 상태", bunny-holes/sherpa#67). 같은 날 ADR-0012 구현 단계 5(bunny-holes/sherpa#67)의 첫 몫으로
+앱의 서버가 채팅 채널을 열고 닫는다(§7.3, §7.6~§7.8, §7.10, §9, §12). 프레임과 메시지는 그대로이고, 그 채널을 여는 채팅
+화면은 아직 없다. 그 밖의 규칙은 앞 판 그대로이고, 본문에 "1판" 으로 적은 범위(작업자, 도구 목록, 믿는 범위 등)도 3판에 그대로 이어진다.
 링크와 시험이 이 경로를 읽으므로 파일 이름은 바꾸지 않는다.
 MCP 는 2026-07-28 만 받는다(소유자 결정 2026-11-22, [ADR-0011](../adr/0011-mcp-2026-07-28-only.md), §10.1). ADR-0010 2단계의
 두 작업, 코어 MCP 서버(bunny-holes/sherpa#27)와 `Sherpa.app`·`sherpa-relay`(bunny-holes/sherpa#28)는 이 문서만 보고
@@ -580,6 +582,13 @@ body    = 1*(%x00-09 / %x0B-FF)       ; LF 없는 UTF-8 JSON 값 하나
   번호는 다시 쓰지 않으므로(닫힌 번호의 `open` 은 위반이다) 앱은 닫힌 번호가 어느 기록의 것이었는지 안다. 그
   `state` 는 앱이 `close` 를 쓴 뒤 코어가 그것을 읽기 전에 끝난 단계를 담고, 그 단계의 호출은 이미 돌았을 수 있다.
   다시 연 기록과 겹치면 그 단계는 이어 쓴 대화에서 빠진다(§16). [계약]
+- 그래서 앱의 서버는 자기 쪽에서 끝낸 `chat` 채널(앱이 닫은 것, `slow_consumer` 로 끝낸 것, 앱이 끝나며 닫은 것)을 그
+  코어가 끝날 때까지 표에 남기고, 그 번호로 온 `data` 를 버리지 않고 그 채팅의 수신자에게 "닫힌 뒤에 온 것" 으로
+  넘긴다. 코어는 `close` 에 답하지 않으므로, 엇갈린 프레임이 더 없다는 것을 앱이 알 길이 없다. 그 채널에 엇갈려 온
+  코어의 `close` 는 버린다. 넘겨받은 것이 `state` 인지와 그 기록을 다시 열었는지는 서버가 아니라 수신자가 가리고, 그
+  수신자인 채팅 세션은 bunny-holes/sherpa#67 의 다음 몫이다. 코어가 닫은 채팅 채널(`chat_limit` 등)은 표에 남기지
+  않는다. 코어는 자기가 닫은 채널에 더 쓰지 않는다. [계약; 구현은 `apple/sherpa-app/Sources/SherpaAppServer/` 의
+  `AppServer`·`ChatChannel`; 실측: `ChatChannelTests` 의 `handsOverWhatCrossedTheAppsCloseOfAChat`]
 - `mcp` 채널의 `data` 본문이 JSON 이 아니면 프레임 위반이 아니라 그 연결의 MCP 오류다. 코어는 그 채널에
   `{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}` 를 보내고 연결을 유지한다.
   `chat` 채널에서는 `error` `invalid_message` 를 보내고 채널을 유지한다(§7.11). [계약]
@@ -603,6 +612,10 @@ body    = 1*(%x00-09 / %x0B-FF)       ; LF 없는 UTF-8 JSON 값 하나
   한도(모델 id 1,000개와 하나에 256 바이트, 대화 2 MiB)가 이를 보장한다. 그래도 4 MiB 를 넘을 대화 상태(`state`)는
   코어의 결함이고, 코어는 그것을 쓰지 않고 그 `turn` 에 `internal` 로 답한다(§7.11 "대화 상태"). 앱이 그 상태를
   돌려보내는 `resume` 도 `data` 하나여야 하므로, 코어는 `state` 를 그 `resume` 의 본문 길이로 잰다. [계약]
+- 앱은 `data` 의 본문이 될 수 없는 채팅 메시지(빈 본문, 줄바꿈이 든 본문, 4 MiB 를 넘는 본문)를 코어에 쓰지 않고 보낸
+  쪽에 그렇다고 답한다. 썼다면 코어가 프레임 위반으로 끝나 다른 채널의 연결까지 끊긴다(§7.3, §7.8). [계약; 구현은
+  `apple/sherpa-app/Sources/SherpaAppServer/ChatChannel.swift` 의 `isDataBody`; 실측: `ChatChannelTests` 의
+  `sendsOnlyWhatADataFrameCarries`]
 
 ### 7.5 인사
 
@@ -636,6 +649,12 @@ body    = 1*(%x00-09 / %x0B-FF)       ; LF 없는 UTF-8 JSON 값 하나
   소켓을 대기열을 버리고 곧바로 닫는다. 중계는 입력이 열린 채 EOF 를 받아 75 로 끝난다. 아직 코어를 기다리던 연결은
   머리말 `mcp_disabled` 를 받는다. 다시 켜면 같은 코어가 이어지는 번호로 채널을 연다. 스위치는 다른 종류의 채널을
   닫지 않는다. 채팅 채널은 앱의 "AI 연결하기" 쪽이 따로 열고 닫는다(ADR-0012 결정 6, "앱과 코어 사이 채널"). [계약]
+- 앱은 채팅 하나마다 `N\topen\t{"kind":"chat"}` 를 보낸다. 번호는 중계 채널과 같은 계수기의 다음 수다. 코어가 인사를
+  마친 때에만 열고, 코어가 준비되지 않았거나 앱이 끝나는 중이면 열지 않는다. 다시 뜰 코어를 기다려 미리 열어 두지
+  않는다. 앱이 닫을 때는 본문 없는 `N\tclose` 를 보낸다. 코어가 닫으면(`chat_limit`, 채팅을 받지 않는 코어의
+  `unsupported_kind`) 앱은 그 까닭을 그 채팅에 알린다. 앱의 서버는 채팅 채널의 `data` 를 해석하지 않고 그 채팅의
+  수신자에게 넘긴다. `sherpa.chat.v1` 을 읽는 것은 수신자다. [계약; 구현은 `AppServer.openChat`·`ChatChannel`; 실측:
+  `ChatChannelTests`]
 
 ### 7.7 흐름 제어
 
@@ -645,6 +664,13 @@ body    = 1*(%x00-09 / %x0B-FF)       ; LF 없는 UTF-8 JSON 값 하나
   [계약]
 - 앱은 중계 소켓마다 코어 → 중계 대기열을 16 MiB 까지 둔다. 넘치면 그 채널을 `close`
   `{"reason":"slow_consumer"}` 로 끝낸다. 한 에이전트가 읽지 않아도 다른 채널이 멈추지 않는다. [계약]
+- 채팅 채널에는 소켓이 없다. 앱은 코어 출력을 읽는 스레드에서, 코어가 쓴 차례대로, 그 채널의 `data` 를 그 채팅의
+  수신자에게 넘기고, 수신자가 돌아온 뒤에 다음 프레임을 처리한다. 그래서 `state` 는 수신자가 저장한 뒤에야 그 뒤의
+  `request` 가 실행된다(§7.11 "대화 상태"). 수신자는 메인 스레드를 기다리지 않는다. 수신자가 메시지를 받지 않으면 앱은
+  그 채널만 `close` `{"reason":"slow_consumer"}` 로 끝내고, 코어와 다른 채널은 그대로 돈다. 받지 않는 때는 화면으로
+  넘길 것이 16 MiB 를 넘은 때다. 그것을 세는 대기열은 채팅 세션의 것이고 bunny-holes/sherpa#67 의 다음 몫이라, 지금의
+  시험은 받지 않는 수신자로 본다. [계약; ADR-0012 "앱과 코어 사이 채널"; 실측: `ChatChannelTests` 의
+  `keepsAStateBeforeItRunsTheWorkRequestThatFollows`·`closesOnlyTheChatWhoseReceiverRefusesAMessage`]
 - 앱에서 코어 입력으로 가는 대기열이 16 MiB 를 넘으면 앱은 중계 소켓 읽기를 멈추고, 줄어들면 다시 읽는다. 소켓
   버퍼가 에이전트에게 압력을 되돌린다. [계약]
 - 앱이 코어 파이프와 중계 소켓에서 모으는 줄은 64 KiB 를 넘으면 익명 메모리 매핑으로 옮긴다. 본문을 대기열로
@@ -669,7 +695,9 @@ body    = 1*(%x00-09 / %x0B-FF)       ; LF 없는 UTF-8 JSON 값 하나
 - 다시 뜬 코어의 채널 번호는 1 부터 다시 매긴다. [계약]
 - 채팅의 대화는 코어 메모리에 있으므로 다시 뜬 코어로 옮겨지지 않는다. 앱은 끊긴 차례를 끊긴 것으로 보이고, 사람이
   이어 쓰면 새 채팅 채널을 열어 그 채팅에서 마지막으로 받은 `state` 를 `resume` 으로 돌려준다(§7.11 "이어 쓰기").
-  [계약; ADR-0012 "코어가 끝나거나 다시 뜰 때"]
+  [계약; ADR-0012 "코어가 끝나거나 다시 뜰 때"] 코어가 끝나면 앱의 서버는 열려 있던 채팅 채널마다 그 채팅에 코어가
+  끝났음을 알리고, 끝낸 채팅 채널의 표(§7.3)도 비운다. 번호가 1 부터 다시 매겨지기 때문이다. [계약; 실측:
+  `ChatChannelTests` 의 `endsEveryChatWithItsCoreAndCountsFromOneAgain`]
 - 중계가 끝났을 때 Codex 가 서버를 다시 띄우는지는 문서에서 찾지 못했다. 두 에이전트 모두 이 Mac 에서 재지
   않았다. [미확인]
 
@@ -691,6 +719,9 @@ body    = 1*(%x00-09 / %x0B-FF)       ; LF 없는 UTF-8 JSON 값 하나
   기다림은 종료 시작 때 이미 받은 요청의 가장 늦은 마감까지이고, 고정 상한 35초를 넘지 않는다. [계약]
 - 코어는 표준 입력 EOF 를 받으면 모든 세션을 닫고 5초 안에 0 으로 끝난다. 앱은 5초 뒤 SIGTERM, 10초 뒤 SIGKILL
   을 보내고, 그다음 중계 소켓을 닫는다. [계약]
+- 앱은 끝나기 시작할 때 열린 채팅 채널을 모두 닫고(`N\tclose`) 그 채팅마다 앱이 끝남을 알린다. 코어는 닫힌 채널의
+  차례를 멈추므로(§7.11), 앱이 받은 작업 요청을 기다리는 동안 채팅이 새 작업을 청하지 않는다. 그 뒤에 엇갈려 온
+  `state` 는 §7.3 대로 그 채팅의 것이다. [계약; 실측: `ChatChannelTests` 의 `endsTheChatsWhenTheAppEnds`]
 
 ### 7.11 채팅 채널
 
@@ -1489,7 +1520,9 @@ Calendar 와 Reminders 는 앱 안에서 부른다. [소유자, ADR-0010 결정 
   `apple/sherpa-app/App/ConfirmationWindows.swift` 의 `armingDelay`]
 - 창은 묻는 쪽을 그 호출의 채널 종류로 밝힌다. `mcp` 채널이면 MCP 에이전트가 묻는다고 쓰고, `client` 의 이름과
   버전은 그 에이전트가 스스로 댄 이름으로만 붙인다("An MCP agent that calls itself claude-code 2.1.326 asks to run
-  reminder_delete."). [계약; 글은 `apple/sherpa-app/App/ConfirmationWindows.swift` 의 `asker`]
+  reminder_delete."). `chat` 채널이면 앱 안 채팅이 묻는다고 쓰고("The chat in Sherpa asks to run reminder_delete.")
+  `client` 는 붙이지 않는다. 코어가 모든 채팅에 같은 이름을 대므로 그 값이 알려 주는 것이 없다. [계약; 글은
+  `apple/sherpa-app/App/ConfirmationWindows.swift` 의 `asker`]
 - 내보낸 앱(0.8.5, main `d2f9ad9`)에서 중계로 부른 `reminder_delete` 의 창은 호출 0.29초 안에 맞는 내용으로 떴고,
   버튼은 약 1초 뒤 눌렸다. 거부는 `confirmation.declined`(효과 `not_started`), 허용은 성공과
   `native_absence_readback` `matched`, 아무것도 누르지 않으면 30.01초 뒤 `confirmation.timed_out` 이었다. [실측:
@@ -1504,11 +1537,13 @@ Calendar 와 Reminders 는 앱 안에서 부른다. [소유자, ADR-0010 결정 
   호출이 부른 확인은 MCP 가 꺼져 있어도 창을 띄운다. [계약; ADR-0012 "확인 흐름"]
 - 채팅 채널의 호출(§7.11 "도구")도 같은 흐름이다. `confirm` 의 `channel` 은 그 채팅 채널의 번호이고 `client` 는 코어가
   정한 `{"name":"sherpa-chat","version":"<코어 버전>"}` 이다. 채팅의 `cancel` 은 기다리는 확인을 흐름 4 대로 거둔다.
-  창이 채팅의 확인임을 어떤 글로 밝히는지는 구현 단계 5(bunny-holes/sherpa#67)가 정한다. [계약; 실측:
-  `core/tests/chat-tools.test.ts`]
-- 3판의 앱은 `mcp` 채널만 연다. 앱이 채팅 채널을 여는 것은 ADR-0012 구현 단계 5(bunny-holes/sherpa#67)이고, MCP 가
-  꺼진 동안 채팅의 확인이 창을 띄우는지와 스위치를 끌 때 그 창이 남는지를 끝까지 보는 시험도 그 단계가 더한다.
-  지금의 시험은 `mcp` 채널 쪽만 본다(§13.2, §16). [계약]
+  창은 위의 글로 채팅의 확인임을 밝힌다. [계약; 실측: `core/tests/chat-tools.test.ts`]
+- 앱의 서버는 `mcp` 채널과 `chat` 채널을 연다(§7.6). 열린 채팅 채널의 확인은 MCP 가 꺼져 있어도 창을 띄우고 그 답이
+  코어에 가며, 스위치를 끌 때 `mcp` 채널의 창만 닫히고 채팅의 창은 남는다. 앱이 닫은 채팅 채널의 확인은 창 없이
+  `unavailable`(`channel_closed`)이다. [계약; 실측: `ChatChannelTests` 의
+  `leavesAChatAndItsConfirmationsWhenMCPIsTurnedOff`·`answersAChatsConfirmationWhileMCPIsOff`·
+  `answersAConfirmationOfAChatTheAppClosedUnavailable`] 그 시험은 서버가 결정기에 넘기는 데까지 본다. 실제 창의 글과
+  채팅 입력 중의 포커스는 채팅 화면이 채널을 연 뒤에 본다(bunny-holes/sherpa#67, §16).
 - Claude Code 의 `_meta["anthropic/requiresUserInteraction"]: true` 는 그 도구의 권한 창을 `bypassPermissions`
   에서도 호출마다 띄우고 "다시 묻지 않기" 를 내지 않으며, `dontAsk` 모드와 답할 사람이 없는 `-p` 실행에서는
   호출을 거부한다. [문서: Claude Code MCP, "Require approval for a specific tool"] 앱 창과 두 번 묻게 되고
@@ -1806,6 +1841,14 @@ result         object | null
 - 채널을 열 때 앱은 `info [app:session:open] channel=N kind=mcp …` 를, 코어는
   `info [core:mux:session-open] channel=N kind=<종류> sessions=M` 을 남긴다. 받지 않는 종류의 `open`(§7.3)은
   `warn [core:mux:open] refused channel=N kind=<종류> reason=unsupported_kind` 다. [계약]
+- 채팅 채널을 열 때 앱은 `info [app:chat:open] channel=N kind=chat` 을, 끝날 때
+  `info [app:chat:close] channel=N by=<app|core>` 를 남긴다. 코어가 닫은 것은 `reason=<까닭>` 을 붙인다. 까닭은 코어의
+  낱말이라, 없으면 `none`, 로그 낱말의 꼴이 아니면 `invalid` 로 적는다. 수신자가 받지 않아 끝낸 채널은
+  `warn [app:chat:close] channel=N by=app reason=slow_consumer` 다. 코어가 끝날 때의 `[app:core:exit]` 는
+  `sessions_closed=N` 곁에, 앱이 끝날 때의 `info [app:server:shutdown] status=start` 는 `outstanding_requests=N` 곁에 그때
+  열려 있던 채팅 채널 수 `chats_closed=M` 을 싣는다. 채팅 메시지는 debug 의
+  `[app:mux:route] channel=N type=data bytes=B to=chat`(코어 → 앱)과 `from=chat`(앱 → 코어)으로 크기만 남긴다. [계약;
+  줄은 `apple/sherpa-app/Sources/SherpaAppServer/AppServer.swift`]
 - 코어 나가는 길(§7.1, `core/src/chat/egress.ts`)의 줄은 아래와 같다. URL, 요청 헤더와 본문, 키, URL 을 담는 오류
   메시지는 싣지 않는다. [계약; 줄은 `core/src/chat/egress.ts`]
   - `debug [core:egress:install] success global_fetch=refused global_websocket=refused ai_sdk_default_provider=refused`:
@@ -2101,6 +2144,13 @@ stdio 시험(`core/tests/stdio/**`, `bun run build` 뒤 `bun run test:stdio`). �
   꼴(§7.11 의 1~512 바이트 `!`~`~`)과 키가 글로 찍히지 않음, OpenAI 호환 출처의 꼴과 한 출처의 키만 남기기, 기록 키를
   한 번만 만들기와 동시에 만든 둘, 잠겼거나 쓸 수 없는 키체인에서 아무것도 지우지 않음. 프로필 없는 시험 실행기에서
   data protection keychain 구현은 읽기를 포함한 모든 호출에 `unavailable` 로 답한다.
+- 채팅 채널 하나의 수신자가 듣는 차례(§7.3, §7.7): 끝은 한 번만 알림, 앱이 닫은 채널에 온 것은 "닫힌 뒤에 온 것" 이고
+  끝을 알리지 않음, 받지 않은 채널은 `slow_consumer` 를 한 번 알리고 그 뒤의 것은 "닫힌 뒤에 온 것", 받지 않으며 스스로
+  닫은 채널은 앱이 닫은 것. `data` 의 본문이 될 수 있는 메시지의 꼴(빈 본문, 줄바꿈, 4 MiB 와 그보다 1 바이트 큰 것)과
+  끝의 까닭을 적는 로그 낱말.
+- 시험이 셸을 띄우는 도우미가 부모의 설명자를 넘기지 않음(bunny-holes/sherpa#83): 셸에 그 번호가 열려 있는지를 파일
+  검사(`[ -e /dev/fd/N ]`)로 묻는다. 리디렉션으로 물으면 bash 가 자기 표준 출력을 보관하는 10번을 넘어온 것으로 읽는다.
+  [실측: live-evidence 2026-11-30 "A test read bash's own descriptor 10 as one the shell inherited"]
 
 소켓과 서명(실제 프로세스, 임시 폴더, DEBUG 빌드):
 
@@ -2124,9 +2174,22 @@ stdio 시험(`core/tests/stdio/**`, `bun run build` 뒤 `bun run test:stdio`). �
   `{"reason":"mcp_disabled"}` 를 받고, 떠 있던 `mcp` 채널의 확인 창이 그 `id` 로 닫히며(한꺼번에 거두지 않는다), 새
   중계는 `mcp_disabled`. 다시 켜면 같은 코어의 다음 채널. 끈 뒤 도착한 확인 요청은 창 없이 `unavailable`
   (`channel_closed`). 켜진 동안에도 닫힌 채널과 연 적 없는 채널을 대는 확인 요청은 창 없이 `unavailable`
-  (`channel_closed`, `channel_unknown`). 채팅 채널의 확인은 앱이 그 채널을 열 때(bunny-holes/sherpa#67) 더한다(§9).
+  (`channel_closed`, `channel_unknown`). 채팅 채널의 확인은 아래 채팅 채널 항목이 본다(§9).
   스위치에는 시험용 환경 변수가 없다. 이 인자와 표준 입력은 DEBUG 시험 호스트만 읽고(릴리스 시험 호스트는
   `--print-configuration` 만 한다), 앱은 defaults 만 읽는다.
+- 채팅 채널(§7.3, §7.6~§7.8, §7.10, §9, `ChatChannelTests`): 시험 호스트는 표준 입력의 `chat open`,
+  `chat send N <메시지>`, `chat close N`, `chat refuse N`(그 채널의 다음 메시지를 받지 않는다)으로 서버의 채팅 채널을
+  몰고, 수신자가 들은 것을 `[testhost:chat:…]` 줄로 남긴다. `--chat-state-delay <초>` 는 `state` 를 받은 수신자가 그만큼
+  머물게 한다. 가짜 코어는 `chat` 종류의 `open` 을 넷까지(스크립트의 `chat_limit` 으로 바꾼다) 받고, 채팅 채널에서는
+  `sherpa.chat.v1` 이 아니라 시험 메시지(`echo`, `say`, `after_close`, `confirm`, `close`, `exit`)를 읽는다. 서버가
+  본문을 해석하지 않기 때문이다. 보는 것: 채팅 채널이 중계 채널과 같은 계수기의 다음 번호로 열리고 앱이 닫으면 본문 없는
+  `close` 가 감, 코어가 준비되지 않은 동안 열리지 않음, 코어가 닫은 채널의 까닭이 수신자에게 가고 다른 채팅은 이어짐,
+  `state` 를 받은 수신자가 돌아온 뒤에야 그 뒤의 작업 요청이 시작함, 앱이 닫은 채널에 엇갈려 온 메시지는 "닫힌 뒤에 온
+  것" 으로 가고 엇갈려 온 코어의 `close` 는 버리며 코어는 이어짐, 수신자가 받지 않은 채널만 `slow_consumer` 로 끝나고
+  다른 채팅과 중계가 같은 코어로 이어짐, MCP 를 끌 때 채팅 채널과 떠 있던 그 확인 창이 남고 꺼진 동안의 채팅 확인도
+  결정기에 가서 그 답이 코어에 감, 앱이 닫은 채팅 채널의 확인은 창 없이 `unavailable`(`channel_closed`), 코어가 끝나면
+  열려 있던 채팅에만 끝을 알리고 다시 뜬 코어의 번호가 1 부터임, 앱이 끝날 때 코어의 입력을 닫기 전에 채팅 채널을 닫음,
+  빈 본문과 4 MiB 를 넘는 본문은 쓰지 않고 4 MiB 본문은 씀.
 - 릴리스 빌드는 시험용 변수를 읽지 않음: 릴리스 중계에 시험용 변수를 줘도 기본 경로와 운영 요건을 쓴다. 게이트
   (`scripts/check-all.sh`)가 아래 이름이 DEBUG 빌드에는 있고 릴리스 빌드에는 없는지 본다. 보는 파일은 패키지의
   `sherpa-relay` 와 Xcode 가 빌드한 Debug·Release 번들의 `Sherpa`·`sherpa-relay` 다. Debug 앱 타깃은
@@ -2163,6 +2226,13 @@ DEBUG 빌드만 읽는 시험용 변수: 앱은 `SHERPA_APP_SOCKET`, `SHERPA_TES
 - 게이트는 배포 방식으로 코어를 빌드한 뒤, DEBUG 앱 시험 호스트와 중계(시험 서명 요건)를 연결한다. 세 세션이 동시에
   `server/discover`, `tools/list`, `reminder_authorization_status` 를 호출한다. 시험은 모든 요청의 응답 ID,
   도구 목록과 읽기 성공, 서로 다른 작업 ID, 정상 종료를 확인한다. 접근 승인 상태의 값은 Mac 의 설정에 맡긴다. [계약]
+- 같은 단계가 MCP 를 끈 시험 호스트로 채팅 채널도 본다. 앱이 연 채널에서 빌드한 코어가 plain HTTP base URL 의
+  `list_models` 에 `egress_denied`, 모르는 `type` 에 `invalid_message`, 잘린 `resume` 에 `chat_state_invalid`, 빈
+  대화의 `text` 없는 `turn` 에 `invalid_message` 로 답하고, 넷이 열린 뒤의 다섯째 채널을 `chat_limit` 로 닫으며, 앱이
+  하나를 닫으면 다음 채널을 받는다. 모두 제공자에 묻기 전에 코어가 답하는 것이라 아무것도 나가지 않는다. [계약; 시험은
+  `RealCoreTests.swift` 의 `servesChatChannelsThroughTheBuiltCore`]
+- 걸러진 시험이 없어도 `swift test` 는 0 으로 끝나므로, 게이트는 두 시험이 이름으로 돌아 통과했는지도 본다. 빠지면
+  `reason=app_core_integration_not_run` 으로 실패한다. [계약]
 
 ### 13.4 소유자 실기
 
@@ -2311,14 +2381,15 @@ not json\n                                                                      
   같은 날 쟀다(§6).
 - Developer ID 로 양방향 서명이 통과하는 경로. 인증서가 소유자 키체인에만 있어 게이트는 거부 쪽과 시험 요건만
   돈다.
-- DEBUG 앱·빌드한 코어·중계의 통합 시험(§13.3). 게이트에 없다.
 - App ID 의 provisioning profile 을 담은 빌드의 data protection keychain. 프로필 없는 실행 파일에서는 더하기·바꾸기·
   지우기가 -34018 이고 읽기는 없는 항목에 -25300 임을 2026-11-30 에 쟀다. 프로필이 있는 빌드에서 없는 항목의 지우기가
   -25300 으로 답하는지, 그 항목을 Sherpa.app 만 읽는지는 소유자의 프로필 뒤에 잰다(bunny-holes/sherpa#65, ADR-0012
   "프로필이 없을 때").
-- MCP 가 꺼진 동안 채팅 채널의 호출이 부른 확인이 창을 띄우는지와, 스위치를 끌 때 그 창이 남는지(§9). 3판의
-  앱은 채팅 채널을 열지 못해 게이트는 `mcp` 채널 쪽만 본다. 앱이 채팅 채널을 여는 bunny-holes/sherpa#67 이 시험을
-  더한다.
+- 채팅의 확인이 실제 창에 뜨는 모양(§9). MCP 가 꺼진 동안에도 서버가 채팅의 확인을 결정기에 넘기는 것과 스위치를 끌 때
+  거두지 않는 것은 2026-11-30 부터 게이트가 가짜 코어로 본다(§13.2). 실제 창의 글("The chat in Sherpa asks to run
+  …")과 채팅 입력 중에 뜬 창의 포커스는 채팅 화면이 채널을 연 뒤에 본다(bunny-holes/sherpa#67, #68).
+- 앱의 서버는 자기 쪽에서 끝낸 채팅 채널과 그 수신자를 코어가 끝날 때까지 쥔다(§7.3). 닫은 채팅마다 항목 하나가
+  남는다. 오래 켜 둔 앱에서 그 수와 수신자가 쥐는 것의 크기는 채팅 세션을 넣은 뒤에 잰다(bunny-holes/sherpa#67).
 - 내보낸 앱의 메뉴 막대 아이콘이 보이는지와 미리보기 앱에서 보이지 않은 원인, 메뉴의 Quit, 오래 켜 둔 앱과 코어의
   메모리. 2026-11-21 의 #29 실기에서 재지 않았다. 2026-11-30 에 `198f98c` 의 DEBUG 빌드로 일부를 쟀다. 앱은 상태 항목의
   창을 만들지만, 메뉴 막대가 찬 이 Mac 에서 그 항목은 가려진 항목 쪽에 있었다. 화면으로 본 것이 아니라 창 목록과
@@ -2340,8 +2411,9 @@ not json\n                                                                      
   대화를 받는지, OpenAI 의 reasoning 항목과 Google 의 `thought` 서명을 다시 뜬 코어가 되돌려 보내도 받는지, 지금
   정의에 없는 도구의 호출이 든 대화를 받는지. 유료 호출이라 소유자 실기(bunny-holes/sherpa#68)에서 잰다.
 - 앱이 닫은 채팅 채널에 엇갈려 온 `state`(§7.3)와, 그 사이 같은 기록을 새 채널로 다시 연 앱이 겹치면 그 `state` 는
-  버려지고 이어 쓴 대화는 그 단계를 잃는다. 그 단계가 앱에 청한 변경은 기록부에 남는다. 좁은 경합이고, 앱 쪽
-  시험은 bunny-holes/sherpa#67 이 더한다.
+  버려지고 이어 쓴 대화는 그 단계를 잃는다. 그 단계가 앱에 청한 변경은 기록부에 남는다. 좁은 경합이다. 서버가 그
+  `state` 를 그 채팅의 수신자에게 넘기는 것은 게이트가 본다(§13.2). 그것을 기록에 쓰거나 버리는 채팅 세션과 그 시험은
+  bunny-holes/sherpa#67 의 다음 몫이다.
 - 코어가 직접 실행하는 도구의 커밋은 `state` 가 파이프에 쓰일 때까지 기다린다. 앱이 그 상태를 디스크에 썼다는 확인은
   없다. 앱이 먼저 종료되면 기록의 `pending` 에서 빠질 수 있다. 코어의 자체 기록부가 있는 명령은 작업을 그곳에 남긴다.
 - 채팅 채널의 모델 목록(§7.11): 네 제공자의 실제 목록 응답이 문서의 모양과 같은지, Anthropic 의 `/v1/models` 가
@@ -2354,7 +2426,9 @@ not json\n                                                                      
 - MCP 스위치와 상태 창의 실기(§13.4): "?" 팝오버로 바꾼 창, 메뉴의 켜고 끄기, 복사한 명령, 긴 설치 경로에서 #52 가
   고쳐졌는지. 게이트는 서버의 동작과 명령 글만 보고, 창의 배치는 보지 않는다.
 
-닫힌 것: 2026-11-21 #29 실기는 내보낸 앱에서 삭제 확인 창의 내용·허용·거부·30초와 1초 무장, 상태 창의 권한
+닫힌 것: §13.3 의 통합 시험은 게이트가 돈다. 2026-11-30 에 채팅 채널 시험을 더했고, 서버 층의 채팅 채널(열기와 닫기,
+`state` 와 작업 요청의 차례, 엇갈린 프레임, `slow_consumer`, MCP 스위치와 확인)은 가짜 코어로 본다(§13.2).
+2026-11-21 #29 실기는 내보낸 앱에서 삭제 확인 창의 내용·허용·거부·30초와 1초 무장, 상태 창의 권한
 표시를 쟀다(§9). 같은 실기에서 상태 창이 중계 경로를 "…" 로 자른 결함은 bunny-holes/sherpa#52 다. 2026-11-22 Codex
 실측은 Codex 가 띄운 중계의 기본 소켓 연결과, 기능과 env 를 켠 Codex 의 2026-07-28 연결을 쟀다. 같은 날 2026-07-28 만
 받는 코어를 담은 내보낸 앱으로 Claude Code 의 2026-07-28 연결과 기본 설정 Codex 의 거부(서버 `failed`, 도구 호출 -32603,

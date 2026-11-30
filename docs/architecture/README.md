@@ -114,8 +114,12 @@ bunny-holes/sherpa#31), and the CLI keeps the helper path above until then.
 
 The one network connection a Sherpa process makes is the core's HTTPS request
 to the provider origin the person chose, and today a chat channel's model list
-(`list_models`) and text turn (`turn`, contract §7.11) send one; the app opens
-no chat channel yet (bunny-holes/sherpa#67). The core reads only the pipes
+(`list_models`) and text turn (`turn`, contract §7.11) send one. The app's
+server (`SherpaAppServer`) opens and closes chat channels on the core. It hands
+their messages unread to the chat's receiver, in the order the core wrote them
+and before it handles the frame that follows, and it leaves a chat's channel
+and the confirmation windows of its calls alone when the MCP switch goes off.
+No screen opens a chat yet (bunny-holes/sherpa#67). The core reads only the pipes
 the app opened for it (contract §7.1), listens on no socket, and reads no
 configuration from the directory it runs in: its build turns off the `.env`,
 `bunfig.toml`, `tsconfig.json` and `package.json` files a Bun standalone
