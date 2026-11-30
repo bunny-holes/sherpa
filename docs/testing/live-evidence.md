@@ -9,6 +9,34 @@ manner: "Newest entry first; each entry names its device, build, commands, and e
 
 # Sherpa Owner-Operated Live Evidence
 
+## 2026-11-30 — The core wrote a chat state that its `resume` could not carry (bunny-holes/sherpa#67)
+
+Read from the code while the app's side of the chat channel was written, then
+reproduced in the core's unit tests (Bun 1.4.5, vitest 5.1.0 through
+`bun run test`, macOS 27.3 26C5035r). No provider was asked.
+
+- **Defect.** The core wrote a conversation's `state` whenever its `data`
+  body, `{"type":"state","state":"…"}`, was at most 4 MiB
+  (`core/src/chat/session.ts`). The app hands the same value back as
+  `{"type":"resume","state":"…"}`, one byte longer. A state whose body was
+  exactly 4,194,304 bytes could be kept by the app and never resumed: its
+  `resume` would be a `data` over the limit of contract §7.4, which ends the
+  core with `mux.frame_too_large`.
+- **Reproduction.** With the core's `data` limit lowered to the length of a
+  chat's first `state` body, the core wrote that state and sent the request.
+  The new test, which expects `error` `internal`, no state and no request,
+  failed on a `delta`.
+- **Change.** The core measures a state as its `resume` and writes none whose
+  `resume` body would pass the limit. `core/tests/chat-state.test.ts` holds
+  both sides: a state whose `resume` fits to the last byte, and one whose
+  `resume` is a byte over. The app's server sends no chat message that a
+  `data` frame cannot carry (`ChatChannel.isDataBody`), so a `resume` over
+  the limit is refused in the app and does not end the core.
+
+Not measured: a real conversation near 4 MiB. The conversation limit of 2 MiB
+keeps a state near 2.67 MiB (contract §7.11 "대화 상태"), so none was expected
+to reach the defect.
+
 ## 2026-11-30 — A test read bash's own descriptor 10 as one the shell inherited (bunny-holes/sherpa#83)
 
 This Mac (macOS 27.3 26C5035r, Xcode 27.2 27B52, Swift 6.4.2; `/bin/sh` is bash

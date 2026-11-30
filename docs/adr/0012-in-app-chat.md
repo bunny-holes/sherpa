@@ -9,6 +9,13 @@ manner: "결정 본문은 고치지 않고 바뀐 사실은 정정으로 덧붙�
 
 # 앱 안 채팅은 코어의 새 경계에서 AI SDK 로 돌고, 코어가 여는 연결은 고른 제공자의 HTTPS 뿐이다
 
+> **정정 (2026-11-30, #67, 상태의 크기).** 코어는 대화 상태를 `state` 의 본문이 아니라 그것을 돌려보내는 `resume` 의
+> 본문 길이로 잰다. `resume` 의 본문은 낱말이 한 글자 길어 1 바이트 크다. 앞의 코어는 `state` 의 본문이 4 MiB 에 딱
+> 맞는 상태를 썼고, 앱은 그것을 저장하고도 `data` 하나로 돌려보낼 수 없었다. 보냈다면 코어가 `mux.frame_too_large` 로
+> 끝났을 것이다. [실측: `core/tests/chat-state.test.ts`; live-evidence 2026-11-30 "The core wrote a chat state that its
+> `resume` could not carry"; 계약 §7.4, §7.11 "대화 상태"] 대화 한도 2 MiB 가 상태를 2.67 MiB 남짓에 두므로 실제 대화가
+> 그 값에 닿을 것으로 보지는 않는다. [추론] 고친 곳은 "상태를 넘기는 때" 다.
+>
 > **정정 (2026-11-30, #65, 키 저장소).** 구현 단계 3 가운데 프로필 없이 되는 몫을 넣었다. 새 모듈
 > `SherpaAppChat`(`apple/sherpa-app`)이 비밀 저장소의 포트(`SecretStore`), data protection keychain
 > 구현(`KeychainSecretStore`), API 키 칸(`APIKeyStore`), 기록 키(`HistoryKeyStore`)를 갖는다. 앱은 아직 이 모듈을 쓰지
@@ -886,7 +893,9 @@ Compatible](https://ai-sdk.dev/providers/openai-compatible-providers) 제공자 
   그 차례를 다음 요청 없이 `error` `internal` 로 끝내고, 그 채팅은 뒤의 차례를 받지 않는다. 앱이 가진 것은 그 앞의
   `state` 다. 채팅이 찬 것을 알릴 `state` 가 넘을 때도 같고(차례를 시작할 때의 거절이 쓰려던 것이면 그 `turn` 이
   `internal` 이다), 앱에는 `full` 이 거짓인 앞의 상태가 남아 그것으로 이어 쓴 채팅은 다시 차례를 받는다. [설계; 계약
-  §7.11 "대화 상태"; 실측: `core/tests/chat-state.test.ts`])
+  §7.11 "대화 상태"; 실측: `core/tests/chat-state.test.ts`]) (정정 2026-11-30, #67, 상태의 크기: 코어는 그 4 MiB 를
+  `state` 가 아니라 그것을 돌려보내는 `resume` 의 본문으로 잰다. `resume` 이 1 바이트 길어, `state` 로 딱 맞는 상태는
+  돌려보낼 수 없기 때문이다. [계약 §7.11 "대화 상태"])
 
 ### 이어 쓰기
 

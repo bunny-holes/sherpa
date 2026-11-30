@@ -16,7 +16,8 @@ manner: "경계마다 규칙을 먼저 쓰고 근거를 괄호로 붙인다. 시
 `mcp` 채널의 확인만 거둔다(§9). 그래서 인사의 `mux` 가 3 이 되고 1 과 2 는 받지 않는다(§7.5). 같은 3판에 단계 4 의
 다음 몫이 채널 종류 `chat` 과 그 첫 메시지인 모델 목록(§7.11)을 더했다. 종류를 더한 것이라 `mux` 는 3 그대로다. 같은
 판에서 단계 4 의 AI SDK 울타리가 시작 때의 셋째 거부(§7.1)와 그 로그 줄(§12)을 더했고, 이어서 글 차례와 모델이
-부르는 도구(§7.11)가 메시지를 더했다. 그 밖의 규칙은 앞 판 그대로이고, 본문에 "1판" 으로 적은 범위(작업자, 도구 목록, 믿는 범위 등)도 3판에 그대로 이어진다.
+부르는 도구(§7.11)가 메시지를 더했다. 2026-11-30 에 코어가 대화 상태를 그것을 돌려보내는 `resume` 의 본문 길이로 재도록
+고쳤다(§7.4, §7.11 "대화 상태", bunny-holes/sherpa#67). 그 밖의 규칙은 앞 판 그대로이고, 본문에 "1판" 으로 적은 범위(작업자, 도구 목록, 믿는 범위 등)도 3판에 그대로 이어진다.
 링크와 시험이 이 경로를 읽으므로 파일 이름은 바꾸지 않는다.
 MCP 는 2026-07-28 만 받는다(소유자 결정 2026-11-22, [ADR-0011](../adr/0011-mcp-2026-07-28-only.md), §10.1). ADR-0010 2단계의
 두 작업, 코어 MCP 서버(bunny-holes/sherpa#27)와 `Sherpa.app`·`sherpa-relay`(bunny-holes/sherpa#28)는 이 문서만 보고
@@ -600,7 +601,8 @@ body    = 1*(%x00-09 / %x0B-FF)       ; LF 없는 UTF-8 JSON 값 하나
   닫는다. 중계는 75 로 끝난다. 앱은 MCP 를 해석하지 않으므로 JSON-RPC 오류로 답할 수 없다. [계약]
 - 코어는 4 MiB 를 넘는 `data` 를 만들지 않는다. `mcp` 채널은 §10.5 의 1 MiB 결과 한도가, `chat` 채널은 §7.11 의
   한도(모델 id 1,000개와 하나에 256 바이트, 대화 2 MiB)가 이를 보장한다. 그래도 4 MiB 를 넘을 대화 상태(`state`)는
-  코어의 결함이고, 코어는 그것을 쓰지 않고 그 `turn` 에 `internal` 로 답한다(§7.11 "대화 상태"). [계약]
+  코어의 결함이고, 코어는 그것을 쓰지 않고 그 `turn` 에 `internal` 로 답한다(§7.11 "대화 상태"). 앱이 그 상태를
+  돌려보내는 `resume` 도 `data` 하나여야 하므로, 코어는 `state` 를 그 `resume` 의 본문 길이로 잰다. [계약]
 
 ### 7.5 인사
 
@@ -860,7 +862,7 @@ models](https://developers.openai.com/api/reference/resources/models/methods/lis
 | 모델 요청 | 한 차례에 20번 | 더 보내지 않고 `done` `step-limit` |
 | 도구 결과 하나 | 모델이 읽는 결과 봉투의 JSON 으로 64 KiB | §10.5 의 맞춤 규칙 |
 | 스키마가 거절한 호출의 까닭 | 코어가 적는 글이 대화의 JSON 으로 2 KiB | 들지 않는 첫 줄은 잘라 표시하고, 그 뒤의 issue 는 수만 적는다("도구") |
-| `state` 하나 | `data` 의 본문(`{"type":"state","state":"…"}`)으로 4 MiB(§7.4) | 쓰지 않는다. 그 `turn` 은 `internal` 로 끝나고 그 채팅은 뒤의 차례를 받지 않는다("대화 상태") |
+| `state` 하나 | 그것을 돌려보내는 `resume` 의 본문(`{"type":"resume","state":"…"}`)으로 4 MiB(§7.4). `state` 의 본문은 그보다 1 바이트 짧다 | 쓰지 않는다. 그 `turn` 은 `internal` 로 끝나고 그 채팅은 뒤의 차례를 받지 않는다("대화 상태") |
 
 - [설계] 대화 한도 2 MiB 는 ADR-0012 "메모리와 크기" 가 구현 이슈에 맡긴 값이다. 대화 상태(`state`)가 4 MiB
   `data`(§7.4)에 들어가게 한다("대화 상태"). 코어가 차례 안에서도 재고 답의 셈이 단계가 남길 것의 위를 잡으므로, 한
@@ -1217,9 +1219,12 @@ models](https://developers.openai.com/api/reference/resources/models/methods/lis
   `state` 를 저장한 뒤에 그 뒤에 읽은 프레임을 처리하고, 특히 그 뒤의 채널 0 `request`(§8)를 그보다 먼저 처리하지
   않는다. 차례의 호출이 청한 작업 요청은 그 앞 단계의 `state` 뒤에 나가므로, 앱은 늘 그 앞 단계까지의 대화를 저장한
   뒤에 그 요청을 실행한다. 앱이 닫은 채널에 엇갈려 온 `state` 는 §7.3 의 예외다. [계약; ADR-0012 "상태를 넘기는 때"]
-- `state` 하나는 `data` 하나(4 MiB, §7.4)에 든다. base64 는 S 의 4/3 이므로 2 MiB 의 대화("대화 한도")는 봉투와 함께
-  2.67 MiB 남짓이고, 4 MiB 에는 봉투 밖의 대화가 3 MiB 가까이까지 든다. 그 사이는 단계가 끝날 때 한도를 넘겨 남은
-  단계 하나의 몫이다. [설계] 그래도 넘을 `state` 는 코어의 결함이다. 코어는 그것을 쓰지 않고 error 로그를
+- `state` 하나는 `data` 하나(4 MiB, §7.4)에 들고, 앱이 그것을 돌려보내는 `resume`("이어 쓰기")도 `data` 하나에 든다.
+  `resume` 의 본문은 낱말이 한 글자 길어 `state` 의 본문보다 1 바이트 크므로, 코어는 `resume` 의 본문 길이로 잰다.
+  `state` 로는 들고 `resume` 으로는 넘는 상태를 쓰면, 앱이 그것을 저장하고도 이어 쓸 수 없기 때문이다. [계약; 실측:
+  live-evidence 2026-11-30 "The core wrote a chat state that its `resume` could not carry"]
+- base64 는 S 의 4/3 이므로 2 MiB 의 대화("대화 한도")는 봉투와 함께 2.67 MiB 남짓이고, 4 MiB 에는 봉투 밖의 대화가
+  3 MiB 가까이까지 든다. 그 사이는 단계가 끝날 때 한도를 넘겨 남은 단계 하나의 몫이다. [설계] 그래도 넘을 `state` 는 코어의 결함이다. 코어는 그것을 쓰지 않고 error 로그를
   남기며(§12), 차례를 다음 모델 요청 없이 `error` `internal`(`resend` 거짓)로 끝내고, 그 채팅은 뒤의 차례를 `text`
   가 있든 없든 `conversation_limit` 로 거절한다. 차례를 시작할 때의 `state` 가 넘으면 요청하지 않는다. 앱이 가진 것은 그
   앞의 `state` 다. 채팅이 찬 것을 알리는 `state`("대화 한도")가 넘을 때도 결함이고 같다. 차례 안의 것이면 그 차례가,
@@ -1849,8 +1854,8 @@ result         object | null
   - `debug [core:chat:state] sent channel=N bytes=<본문 바이트 수> messages=<메시지 수> full=<true|false> pending=<미결 수>`: 쓴
     `state`(§7.11 "대화 상태"). 바이트는 `data` 의 본문 `{"type":"state","state":"…"}` 의 것이다. `full=true` 는 채팅이
     찬 것을 알리는 `state` 다("대화 한도").
-  - `error [core:chat:state] failure channel=N bytes=<본문 바이트 수> reason=too_large`: `data` 에 들지 않아 쓰지 않은
-    `state`. 그 차례는 `error [core:chat:turn] failure … code=internal error_type=StateTooLarge …` 로 끝난다. 차례를
+  - `error [core:chat:state] failure channel=N bytes=<본문 바이트 수> reason=too_large`: 돌려보내는 `resume` 이 `data` 에
+    들지 않아 쓰지 않은 `state`. 바이트는 `state` 의 본문의 것이라 한도와 같을 수 있다. 그 차례는 `error [core:chat:turn] failure … code=internal error_type=StateTooLarge …` 로 끝난다. 차례를
     시작할 때 채팅을 채운 거절이 쓰려던 것이면 그 뒤는 `warn [core:chat:turn] refused … reason=conversation_limit` 이고,
     그 `turn` 에는 `internal` 로 답한다.
   - `info [core:chat:resume] success channel=N provider=<제공자> messages=<메시지 수> bytes=<state 의 바이트 수> fingerprint=<same|changed> pruned=<뺀 reasoning part 수> full=<true|false> ms=<걸린 시간>`:
@@ -1985,7 +1990,8 @@ result         object | null
   요청 전에 거절한 `turn` 은 쓰지 않음, 봉투의 키와 그 차례, OpenAI 호환의 base URL 은 채팅이 두는 꼴이고 앞의 세
   제공자는 적지 않음, 어느 `state` 에도 키가 없음, 코어의 `data` 한도가 §7.4 의 4 MiB 와 같음, 한도를 낮춘 코어에서
   시작의 `state` 가 넘으면 요청 없이 `internal` 이고 단계의 `state` 가 넘으면 그 단계에서 `internal` 로 끝나며(한도에
-  딱 맞는 앞의 `state` 는 씀) 그 채팅은 뒤의 차례를 받지 않음, 채팅이 찬 것을 알릴 `state` 가 넘으면 차례를 시작할 때의
+  딱 맞는 `resume` 으로 돌아갈 앞의 `state` 는 쓰고, `resume` 이 1 바이트 넘는 `state` 는 쓰지 않음) 그 채팅은 뒤의
+  차례를 받지 않음, 채팅이 찬 것을 알릴 `state` 가 넘으면 차례를 시작할 때의
   거절도 차례 안의 끊긴 답도 `internal` 이고 `state` 를 쓰지 않음, `full` 이 참인 `state`(끊긴 답의 차례는 그 앞의 글
   뒤와 `error` 앞에 사람의 글만 든 것 하나, 글이 넘길 차례의 거절은 그 글 없는 것 하나와 `error` 이고 다시 거절할 때는
   쓰지 않음, 앱에 상태가 없는 채팅은 쓰지 않음)와 그것으로 이은 채팅의 거짓 `resend` 와 요청 없는 `conversation_limit`,

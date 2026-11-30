@@ -300,12 +300,32 @@ describe("a state that would not fit one data", () => {
     expect(sent).toEqual([]);
   });
 
-  test("after a step ends the turn there as internal; the state before it fits to its last byte", async () => {
+  // The app hands a state back in a `resume` (§7.11 "이어 쓰기"), whose body is a byte longer
+  // than the `state` that brought it. One `data` carries both, or the chat could not go on.
+  test("is measured as the resume that hands it back: one byte past a data, and it is not written", async () => {
     const probe = chats(() => sse(chat(["Hi"]))).open();
     probe.write(compatible());
     await probe.untilEnd();
     const start = probe.bodies[0]!.length;
+    expect(JSON.stringify(resume(probe.states[0]!)).length).toBe(start + 1);
+    // The `state` itself would fit this limit to its last byte.
     const { sent, open } = chats(() => sse(chat(["Hi"])), { dataBytes: start });
+    const channel = open();
+    channel.write(compatible());
+    expect(await channel.next()).toEqual(error("internal", false, null, false));
+    expect(channel.states).toEqual([]);
+    expect(sent).toEqual([]);
+    expect(
+      logged(`error [core:chat:state] failure channel=1 bytes=${start} reason=too_large`),
+    ).toBe(true);
+  });
+
+  test("after a step ends the turn there as internal; the resume of the state before it fits to its last byte", async () => {
+    const probe = chats(() => sse(chat(["Hi"]))).open();
+    probe.write(compatible());
+    await probe.untilEnd();
+    const start = probe.bodies[0]!.length;
+    const { sent, open } = chats(() => sse(chat(["Hi"])), { dataBytes: start + 1 });
     const channel = open();
     channel.write(compatible());
     expect(await channel.untilEnd()).toEqual([
@@ -313,6 +333,7 @@ describe("a state that would not fit one data", () => {
       error("internal", false, null, false),
     ]);
     expect(channel.bodies[0]!.length).toBe(start);
+    expect(JSON.stringify(resume(channel.states[0]!)).length).toBe(start + 1);
     expect(channel.states).toHaveLength(1);
     expect(sent).toHaveLength(1);
     expect(
