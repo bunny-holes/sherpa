@@ -5,8 +5,9 @@ import SherpaWorkerProtocol
 
 // A stand-in for `sherpa-core app serve` that speaks the frames of contract §7 and §14,
 // driven by MCP-shaped test messages from the relay and by the test messages of a chat channel
-// (`handleChat`). It receives only the environment the
-// app passes (§7.1), so it reads its script from $TMPDIR/fake-core.json and appends what
+// (`handleChat`). With `chat` in its script a chat channel reads `sherpa.chat.v1` instead and
+// answers each message as the script says (`handleScriptedChat`). It receives only the environment
+// the app passes (§7.1), so it reads its script from $TMPDIR/fake-core.json and appends what
 // it saw to $TMPDIR/fake-core.log for the test to read. Test program; never shipped.
 
 let environment = ProcessInfo.processInfo.environment
@@ -85,6 +86,13 @@ nonisolated(unsafe) var afterClose: [UInt64: (messages: [JSONValue], close: Stri
 nonisolated(unsafe) var nextRequest: UInt64 = 1
 nonisolated(unsafe) var waitingResponses: [UInt64: (channel: UInt64, id: JSONValue)] = [:]
 nonisolated(unsafe) var waitingConfirmations: [UInt64: (channel: UInt64, id: JSONValue)] = [:]
+/// The scripted chat: how many turns have begun, the turn that runs on each channel, and the
+/// confirmation such a turn waits for, with the step that asked and the steps after it.
+nonisolated(unsafe) var chatTurns = 0
+nonisolated(unsafe) var chatRunCount = 0
+nonisolated(unsafe) var chatRuns: [UInt64: Int] = [:]
+nonisolated(unsafe) var chatConfirmations: [UInt64: (channel: UInt64, run: Int, step: JSONObject, rest: [JSONValue])] =
+    [:]
 
 func result(_ channel: UInt64, _ id: JSONValue, _ value: JSONValue) {
     emit(channel: channel, type: "data", json: encode(["jsonrpc": "2.0", "id": id, "result": value]))
@@ -150,9 +158,22 @@ func askWorker(_ channel: UInt64, id: JSONValue, worker: JSONValue, request: JSO
 /// A confirmation request on channel 0 for a call of `channel` (contract §9). `client` is what
 /// the core passes on: an MCP client's own word, or `sherpa-chat` for a chat.
 func askConfirmation(_ channel: UInt64, id: JSONValue, params: JSONObject, client: String) {
+    let requestID = sendConfirmation(channel, params: params, client: client)
+    waitingConfirmations[requestID] = (channel, id)
+    if let after = params["withdraw_after_ms"]?.integer {
+        state.asyncAfter(deadline: .now() + .milliseconds(after)) {
+            guard let waiting = waitingConfirmations.removeValue(forKey: requestID) else { return }
+            emit(channel: 0, type: "withdraw", json: #"{"id":\#(requestID)}"#)
+            record("withdraw \(requestID)")
+            result(waiting.channel, waiting.id, ["decision": "withdrawn"])
+        }
+    }
+}
+
+/// Writes the `confirm` frame and returns its id. Who waits for the answer is the caller's to keep.
+func sendConfirmation(_ channel: UInt64, params: JSONObject, client: String) -> UInt64 {
     let requestID = nextRequest
     nextRequest += 1
-    waitingConfirmations[requestID] = (channel, id)
     let lines = params["lines"] ?? [["label": "Reminder", "value": "test"]]
     let title = params["title"] ?? "Delete a reminder"
     // The channel of the call; `channel` names another or no number at all, as a core that got it
@@ -169,14 +190,7 @@ func askConfirmation(_ channel: UInt64, id: JSONValue, params: JSONObject, clien
     } else {
         emit(channel: 0, type: "confirm", json: frame)
     }
-    if let after = params["withdraw_after_ms"]?.integer {
-        state.asyncAfter(deadline: .now() + .milliseconds(after)) {
-            guard let waiting = waitingConfirmations.removeValue(forKey: requestID) else { return }
-            emit(channel: 0, type: "withdraw", json: #"{"id":\#(requestID)}"#)
-            record("withdraw \(requestID)")
-            result(waiting.channel, waiting.id, ["decision": "withdrawn"])
-        }
-    }
+    return requestID
 }
 
 /// The test messages of a chat channel. They are not `sherpa.chat.v1`: the app's server passes
@@ -188,6 +202,10 @@ func handleChat(_ channel: UInt64, _ body: Data) {
         return
     }
     record("chat \(channel) type=\(type) bytes=\(body.count)")
+    if let chat = script["chat"]?.object {
+        handleScriptedChat(channel, chat, type)
+        return
+    }
     switch type {
     case "echo":
         emit(
@@ -215,6 +233,87 @@ func handleChat(_ channel: UInt64, _ body: Data) {
         emit(
             channel: channel, type: "data",
             json: #"{"type":"error","in_reply_to":null,"code":"invalid_message","retryable":false,"status":null}"#)
+    }
+}
+
+/// A chat channel that speaks `sherpa.chat.v1` as the script's `chat` says, so that the app's chat
+/// session and its window run whole turns with no provider:
+///
+/// - `list_models` is answered with `models`, and `resume` with `resumed` and `resend`.
+/// - Each `turn` runs the next list of `turns`, the last one again once they are used up. A step is
+///   `{"say": <message>}`, `{"wait_ms": N}`, `{"answer": <text>, "chunk": N, "every_ms": N}` (the
+///   text as `delta` messages of N characters), or `{"confirm": {…}, "approved": [steps],
+///   "declined": [steps], "unavailable": [steps]}`, which asks for a confirmation of that chat's call
+///   (contract §9) and goes on with the steps of the answer it gets.
+/// - `cancel` ends the turn that runs with `done` `aborted` and takes its confirmation back.
+func handleScriptedChat(_ channel: UInt64, _ chat: JSONObject, _ type: String) {
+    func say(_ message: JSONValue) { emit(channel: channel, type: "data", json: encode(message)) }
+    switch type {
+    case "list_models":
+        say(["type": "models", "models": chat["models"] ?? [], "truncated": false])
+    case "resume":
+        say(["type": "resumed", "resend": chat["resend"] ?? false])
+    case "turn":
+        let turns = chat["turns"]?.array ?? []
+        guard !turns.isEmpty, chatRuns[channel] == nil else {
+            say([
+                "type": "error", "in_reply_to": "turn", "code": turns.isEmpty ? "internal" : "busy",
+                "retryable": false, "status": .null, "resend": false,
+            ])
+            return
+        }
+        let steps = turns[min(chatTurns, turns.count - 1)].array ?? []
+        chatTurns += 1
+        chatRunCount += 1
+        chatRuns[channel] = chatRunCount
+        runChatSteps(steps, on: channel, as: chatRunCount)
+    case "cancel":
+        guard chatRuns.removeValue(forKey: channel) != nil else { return }
+        withdrawChatConfirmations(of: channel)
+        say(["type": "done", "reason": "aborted", "input_tokens": .null, "output_tokens": .null, "resend": true])
+    default:
+        say(["type": "error", "in_reply_to": .null, "code": "invalid_message", "retryable": false, "status": .null])
+    }
+}
+
+/// Runs the steps of a scripted turn until one waits, and no further once the turn is no longer
+/// the one that runs on its channel.
+func runChatSteps(_ steps: [JSONValue], on channel: UInt64, as run: Int) {
+    var steps = steps[...]
+    while chatRuns[channel] == run, let step = steps.popFirst()?.object {
+        if let message = step["say"] {
+            emit(channel: channel, type: "data", json: encode(message))
+        } else if let wait = step["wait_ms"]?.integer {
+            let rest = Array(steps)
+            state.asyncAfter(deadline: .now() + .milliseconds(wait)) { runChatSteps(rest, on: channel, as: run) }
+            return
+        } else if let text = step["answer"]?.string {
+            let size = max(1, step["chunk"]?.integer ?? 24)
+            let pause = step["every_ms"]?.integer ?? 0
+            var pieces: [JSONValue] = []
+            var left = Substring(text)
+            while !left.isEmpty {
+                pieces.append(["say": ["type": "delta", "text": .string(String(left.prefix(size)))]])
+                left = left.dropFirst(size)
+                if pause > 0, !left.isEmpty { pieces.append(["wait_ms": .integer(Int64(pause))]) }
+            }
+            steps = (pieces + steps)[...]
+        } else if let confirm = step["confirm"]?.object {
+            let requestID = sendConfirmation(channel, params: confirm, client: "sherpa-chat")
+            chatConfirmations[requestID] = (channel, run, step, Array(steps))
+            return
+        }
+    }
+    if chatRuns[channel] == run, steps.isEmpty { chatRuns[channel] = nil }
+}
+
+/// Takes back the confirmations a channel's turn waits for, as the core does when that turn is
+/// cancelled or its channel closes (contract §9).
+func withdrawChatConfirmations(of channel: UInt64) {
+    for (requestID, waiting) in chatConfirmations where waiting.channel == channel {
+        chatConfirmations[requestID] = nil
+        emit(channel: 0, type: "withdraw", json: #"{"id":\#(requestID)}"#)
+        record("withdraw \(requestID)")
     }
 }
 
@@ -248,6 +347,9 @@ func handle(_ frame: MuxFrame) {
         if let waiting = waitingConfirmations.removeValue(forKey: UInt64(id)) {
             record("confirmation \(id) \(decision)")
             result(waiting.channel, waiting.id, ["decision": .string(decision)])
+        } else if let waiting = chatConfirmations.removeValue(forKey: UInt64(id)) {
+            record("confirmation \(id) \(decision)")
+            runChatSteps((waiting.step[decision]?.array ?? []) + waiting.rest, on: waiting.channel, as: waiting.run)
         } else {
             record("confirmation-late \(id) \(decision)")
         }
@@ -290,6 +392,7 @@ func handle(_ frame: MuxFrame) {
     case (let channel, "close"):
         openChannels.remove(channel)
         chatChannels.remove(channel)
+        if chatRuns.removeValue(forKey: channel) != nil { withdrawChatConfirmations(of: channel) }
         record("close \(channel) reason=\(body?["reason"]?.string ?? "none")")
         // What the core had written before it read the close (contract §7.3).
         if let late = afterClose.removeValue(forKey: channel) {
