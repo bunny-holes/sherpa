@@ -123,8 +123,12 @@ That receiver is the chat's session (`ChatSession` in `SherpaAppChat`). It
 sends each turn with the key it reads for that message alone, writes what every
 `state` brings to the chat's record before it returns, and gives the saved
 conversation back on a new channel once the one under the chat has ended
-(contract §7.11 "앱의 채팅 세션"). No screen opens a chat yet
-(bunny-holes/sherpa#67). The core reads only the pipes
+(contract §7.11 "앱의 채팅 세션"). The chat desk (`ChatDesk`) owns that
+session: it is everything the chat window does that is not drawing, which is
+the one open chat, the saved chats, the provider keys, the consent to send a
+conversation to a provider, and how long saved chats stay (contract §7.11
+"앱의 채팅 데스크"). No window draws the desk yet (bunny-holes/sherpa#67). The
+core reads only the pipes
 the app opened for it (contract §7.1), listens on no socket, and reads no
 configuration from the directory it runs in: its build turns off the `.env`,
 `bunfig.toml`, `tsconfig.json` and `package.json` files a Bun standalone
@@ -162,9 +166,13 @@ keychain through `SherpaAppChat` (`KeychainSecretStore`, `APIKeyStore`). The
 same module holds the app's side of `sherpa.chat.v1` (`ChatRequest`,
 `ChatEvent`), the saved chats (`ChatRecordFile`, `ChatHistoryStore`) and the
 session that runs one chat over the server's channels (`ChatSession`), so it
-depends on `SherpaAppServer`. The gate runs a session against the built core
+depends on `SherpaAppServer`. It also holds what the chat window will draw:
+the desk (`ChatDesk`), the settings it keeps in the app's defaults
+(`ChatPreferences`, contract §3 "채팅 설정"), and the reader that turns a
+model's answer into blocks without fetching anything (`ChatMarkdown`, contract
+§7.11 "모델 답 그리기"). The gate runs a session against the built core
 with a loopback port where nothing listens as its provider (contract §13.3). No
-screen uses the module yet (bunny-holes/sherpa#67). A build without the provisioning
+window uses the module yet (bunny-holes/sherpa#67). A build without the provisioning
 profile of the App ID cannot use that keychain: its writes fail with
 `errSecMissingEntitlement` while a query still answers "not found", so the
 store proves the keychain usable before it reports a secret missing

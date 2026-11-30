@@ -9,6 +9,53 @@ manner: "Newest entry first; each entry names its device, build, commands, and e
 
 # Sherpa Owner-Operated Live Evidence
 
+## 2026-12-01 — How Foundation reads a model's answer as Markdown: what an image, HTML and a link become, and how long a long answer takes (bunny-holes/sherpa#67)
+
+This Mac (macOS 27.3 26C5035r, Xcode 27.2 27B52, Swift 6.4.2). Two scratch
+Swift programs outside the repository, built with `swiftc -O`. The first
+printed every run of `AttributedString(markdown:options:)` with
+`interpretedSyntax = .full` and
+`failurePolicy = .returnPartiallyParsedIfPossible`. The second compiled the
+module's `ChatMarkdown.swift` as it stands in this change and timed
+`ChatMarkdown.blocks`, best of three, on a text repeated up to a size. No
+model was asked and nothing was fetched.
+
+What a run carries:
+
+| Markdown | Text of the run | What marks it |
+| --- | --- | --- |
+| a line feed inside a paragraph | one space | `inlinePresentationIntent` raw 64 (`softBreak`) |
+| two spaces and a line feed | a line feed | raw 128 (`lineBreak`) |
+| an image with the alternative text `alt` | `alt` | the `imageURL` attribute holds the image's address |
+| `<img src="…">` or `<b>` inside a paragraph | the tag as written | raw 256 (`inlineHTML`) |
+| a block of HTML, `<div>` to `</div>` | the block as written, with its last line feed | raw 512 (`blockHTML`) and no `presentationIntent` |
+| a link whose address is `javascript:alert(1)`, `file:///etc/passwd` or `x-apple.systempreferences:x` | the link's text | `link` holds the address, whatever its scheme |
+| `<https://auto.example>`, a bare `https://bare.example`, a bare `www.bare.example` | the address | `link`; the last one as `http://www.bare.example` |
+| `---` | `⸻` | `thematicBreak` |
+| a fenced block | the code with its last line feed | `codeBlock` with the language hint |
+| a table cell | the cell's text; an empty cell brings no run | `tableCell` n inside `tableHeaderRow` or `tableRow` n inside `table` |
+
+So an `AttributedString` drawn as it comes carries an address for every image
+and a link of any scheme. `ChatMarkdown` drops `imageURL`, keeps HTML as the
+text the model wrote, and keeps a link only when it is `http` or `https` with
+a host (contract §7.11 "모델 답 그리기").
+
+Time to read, in milliseconds, best of three:
+
+| Text | 4 KiB | 16 KiB | 64 KiB | 256 KiB |
+| --- | ---: | ---: | ---: | ---: |
+| plain paragraphs | 0.5 | 1.8 | 8.0 | 33.0 |
+| emphasis, code spans and links in one paragraph | 5.4 | 22.5 | 99.9 | 433.1 |
+| list items with an item inside each | 2.9 | 11.4 | 48.9 | 206.0 |
+| one table | 4.2 | 18.2 | 76.7 | 331.1 |
+| one fenced code block | 0.2 | 0.8 | 3.2 | 11.8 |
+
+The time grows with the size. An answer over 256 KiB is therefore drawn as
+plain text, and the screen has to read an answer off the main thread.
+
+Not measured: an answer a real model wrote, another release of Foundation,
+and the drawing itself. No window draws these blocks yet.
+
 ## 2026-11-30 — The core wrote a chat state that its `resume` could not carry (bunny-holes/sherpa#67)
 
 Read from the code while the app's side of the chat channel was written, then
