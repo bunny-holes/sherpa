@@ -153,8 +153,10 @@ the tool results the model reads to that provider too. Outbound HTTPS to that pr
 core opens; every other outbound connection and every listening socket stays
 forbidden. The API key reaches the core only inside the message that needs it
 (a model list or a turn) on the pipe. The app keeps it in its data protection
-keychain through `SherpaAppChat` (`KeychainSecretStore`, `APIKeyStore`), which
-no screen uses yet (bunny-holes/sherpa#67). A build without the provisioning
+keychain through `SherpaAppChat` (`KeychainSecretStore`, `APIKeyStore`). The
+same module holds the app's side of `sherpa.chat.v1` (`ChatRequest`,
+`ChatEvent`) and the saved chats (`ChatRecordFile`, `ChatHistoryStore`). No
+chat session or screen uses the module yet (bunny-holes/sherpa#67). A build without the provisioning
 profile of the App ID cannot use that keychain: its writes fail with
 `errSecMissingEntitlement` while a query still answers "not found", so the
 store proves the keychain usable before it reports a secret missing
@@ -177,7 +179,10 @@ they chose runs out, at most 90 days after the conversation's last turn. The
 core writes no conversation to disk: it sends a chat's conversation to the app
 as a `state` whenever it changes, and `Sherpa.app` will keep the last one with
 that history and give it back in a `resume` to continue the chat
-(app-connection-v1 §7.11).
+(app-connection-v1 §7.11). The store for it exists: one file a conversation
+under `~/Library/Application Support/Sherpa/chats/`, sealed with AES-256-GCM,
+of which the app is the only writer and which the core and the relay never
+open (app-connection-v1 §3).
 
 No external messaging CLI is involved. iMessage reads `~/Library/Messages/chat.db`
 and KakaoTalk reads its SQLCipher database with a key derived in the core from

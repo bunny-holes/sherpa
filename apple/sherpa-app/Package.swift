@@ -49,8 +49,13 @@ let package = Package(
             ]
         ),
         // The app's side of the in-app chat (ADR-0012): the provider API keys and the key of the
-        // saved chats in the data protection keychain. No AppKit.
-        .target(name: "SherpaAppChat", linkerSettings: [.linkedFramework("Security")]),
+        // saved chats in the data protection keychain, the messages of a chat channel, and the
+        // sealed files of the saved chats. No AppKit.
+        .target(
+            name: "SherpaAppChat",
+            dependencies: ["SherpaAppConnection"],
+            linkerSettings: [.linkedFramework("Security")]
+        ),
         .executableTarget(
             name: "SherpaAppTestHost",
             dependencies: ["SherpaAppConnection", "SherpaAppServer", "SherpaAppPlanner"]

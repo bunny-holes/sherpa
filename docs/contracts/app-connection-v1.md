@@ -19,7 +19,8 @@ manner: "경계마다 규칙을 먼저 쓰고 근거를 괄호로 붙인다. 시
 부르는 도구(§7.11)가 메시지를 더했다. 2026-11-30 에 코어가 대화 상태를 그것을 돌려보내는 `resume` 의 본문 길이로 재도록
 고쳤다(§7.4, §7.11 "대화 상태", bunny-holes/sherpa#67). 같은 날 ADR-0012 구현 단계 5(bunny-holes/sherpa#67)의 첫 몫으로
 앱의 서버가 채팅 채널을 열고 닫는다(§7.3, §7.6~§7.8, §7.10, §9, §12). 프레임과 메시지는 그대로이고, 그 채널을 여는 채팅
-화면은 아직 없다. 그 밖의 규칙은 앞 판 그대로이고, 본문에 "1판" 으로 적은 범위(작업자, 도구 목록, 믿는 범위 등)도 3판에 그대로 이어진다.
+화면은 아직 없다. 2026-12-01 에 같은 단계의 둘째 몫으로 앱이 `sherpa.chat.v1` 을 쓰고 읽는 규칙(§7.11)과 대화 기록의 폴더·파일
+형식(§3 "대화 기록 폴더와 파일"), 그 로그 줄(§12)을 더했다. 코드와 시험은 들어갔고 앱은 아직 그것을 부르지 않는다. 그 밖의 규칙은 앞 판 그대로이고, 본문에 "1판" 으로 적은 범위(작업자, 도구 목록, 믿는 범위 등)도 3판에 그대로 이어진다.
 링크와 시험이 이 경로를 읽으므로 파일 이름은 바꾸지 않는다.
 MCP 는 2026-07-28 만 받는다(소유자 결정 2026-11-22, [ADR-0011](../adr/0011-mcp-2026-07-28-only.md), §10.1). ADR-0010 2단계의
 두 작업, 코어 MCP 서버(bunny-holes/sherpa#27)와 `Sherpa.app`·`sherpa-relay`(bunny-holes/sherpa#28)는 이 문서만 보고
@@ -307,6 +308,60 @@ env = { CODEX_MCP_PROTOCOL_VERSION = "2026-07-28" }
   앞으로 앱에 자식 실행을 더할 때는 기본 속성의 `posix_spawn` 이나 직접 `fork` 를 쓰지 않고 반드시
   `POSIX_SPAWN_CLOEXEC_DEFAULT` 와 필요한 파일 동작만 지정한다. [계약; 코드 확인: `apple/sherpa-app/Sources/`,
   `apple/sherpa-app/App/`, bunny-holes/sherpa#83]
+
+### 대화 기록 폴더와 파일
+
+앱 안 채팅의 대화 기록(ADR-0012 "대화 기록")은 앱만 쓰는 파일이다. 코어와 중계는 이 폴더를 읽지도 쓰지도 않는다. 형식과
+저장소(`SherpaAppChat` 의 `ChatRecordFile`, `ChatHistoryStore`)와 그 시험(§13.2)은 들어갔고, 그것을 부르는 채팅 세션과
+화면은 아직 없다(bunny-holes/sherpa#67). [계약]
+
+- 폴더는 `~/Library/Application Support/Sherpa/chats/` 다. 첫 기록을 저장할 때 0700 으로 만들고, 앱이 시작할 때는 만들지
+  않는다. `run/` 처럼 `lstat` 으로 링크가 아닌 폴더이고 소유자가 자신인지 보고, 모드만 다르면 0700 으로 고친다. 링크,
+  폴더가 아닌 것, 소유자가 다른 폴더면 그 이름 아래의 아무것도 읽거나 쓰거나 지우지 않는다. [계약; ADR-0012 "위치와 쓰기"]
+- 파일은 대화마다 `<소문자 UUID>.sherpachat` 하나다. 그 꼴이 아닌 이름은 기록으로 보지 않는다. 앱은 기록을
+  `O_NOFOLLOW|O_NONBLOCK` 으로 연다. 링크, 일반 파일이 아닌 것, 이름의 UUID 와 머리의 id 가 다른 파일은 읽을 수 없는
+  기록이다. [계약]
+- 형식 1 의 바이트는 아래와 같다. 정수는 big-endian 이다. [계약]
+
+  | 자리 | 길이 | 내용 |
+  | --- | --- | --- |
+  | 0 | 10 | ASCII `sherpachat` |
+  | 10 | 1 | 형식 번호 1 |
+  | 11 | 16 | 대화 id. UUID 의 바이트다 |
+  | 27 | 8 | 마지막 차례 시각. 1970-01-01 UTC 부터의 밀리초이고 부호가 있다 |
+  | 35 | 4 | 요약 상자의 길이 |
+  | 39 | 4 | 대화 상자의 길이 |
+  | 43 | … | 요약 상자, 이어서 대화 상자 |
+
+- 상자는 AES-256-GCM 의 `combined`(nonce 12 + 암호문 + 태그 16)이고, nonce 는 봉할 때마다 CryptoKit 이 새로 만든다. 추가
+  인증 데이터는 파일의 0~34 바이트에 상자 이름 1 바이트(요약 `0x53`, 대화 `0x43`)를 붙인 것이다. 그래서 상자는 그 대화의
+  파일에서, 그 시각에, 제자리에서만 열린다. 요약 상자의 평문은 JSON `{"title","provider","base_url","model"}` 이고
+  `base_url` 은 OpenAI 호환에만 있다. 대화 상자의 평문은 보이는 대화 JSON 의 길이 4 바이트, 그 JSON, 이어서 코어가 준
+  `state` 의 base64 글자 그대로다. 대화 id 와 시각 밖의 것은 상자 밖에 없다. [계약; ADR-0012 "암호화와 키"]
+- 요약 상자는 8 KiB, 대화 상자는 16 MiB 까지다. 넘는 기록은 쓰지 않고, 그런 길이를 적은 파일은 읽지 않는다. [계약]
+  `state` 는 `data` 하나(4 MiB)에 들고 보이는 대화는 그 대화보다 작으므로 실제 기록은 그 한도에 닿지 않는다. [추론]
+- 보이는 대화는 `{"items":[…]}` 이고 항목은 `kind` 로 가른다: `person`·`answer`(`text`), `tool`(`name`, `status`,
+  `code`), `done`(`reason`), `failed`(`code`, `http_status`), `interrupted`. 낱말은 §7.11 의 것이고, 도구의 인자와
+  결과는 없다. 이 형식이 정하지 않은 항목이나 낱말이 든 대화는 통째로 읽지 않는다. 형식을 바꾸면 형식 번호를 올린다.
+  [계약; ADR-0012 "무엇을 저장하나"]
+- 쓰기: 같은 폴더에 `<기록 이름>.<UUID>.tmp` 를 `open(O_CREAT|O_EXCL|O_WRONLY|O_CLOEXEC, 0600)` 으로 만들어 쓰고, 백업
+  제외 표시를 단 뒤 `fcntl(F_FULLFSYNC)` 로 밀어 넣고 `rename(2)` 으로 바꾼다. `F_FULLFSYNC` 가 실패하면 `fsync(2)` 로
+  물러선다. 어느 단계가 실패하면 임시 파일을 지우고 앞의 파일은 그대로 둔다. 앱은 시작할 때 남은 `.tmp` 를 지운다.
+  [계약; ADR-0012 "위치와 쓰기"]
+- 백업 제외: `URLResourceValues.isExcludedFromBackup` 을 폴더에는 만들 때와 시작할 때, 파일에는 쓸 때마다 단다. 달지
+  못하면 warn 로그를 남기고 저장은 이어 간다. 쓰는 것이 어느 쪽이든 암호문이기 때문이다. [계약; ADR-0012 "백업 제외"]
+- 기록 키는 한 실행에서 처음 쓸 때 한 번 읽어 메모리에 두고 "모두 지우기" 때 놓는다. 저장할 때 키가 없으면 만든다.
+  키체인이 답하지 못하면 저장하지 않으며, 평문으로 쓰지 않는다. [계약; ADR-0012 "암호화와 키"]
+- 시작할 때: 폴더가 있으면 모드와 폴더의 백업 제외 표시를 다시 맞추고 `.tmp` 를 지운다. 쓸 수 있는 키체인에 기록 키가
+  없으면 기록 파일을 지운다. 키체인이 답하지 못하면 아무것도 지우지 않는다. [계약; ADR-0012 "지우기"]
+- 목록은 파일마다 머리와 요약 상자만 읽고 대화 상자는 풀지 않는다. 마지막 차례가 늦은 것부터 놓는다. 읽을 수 없는
+  파일(바뀐 파일, 다른 키로 봉한 파일, 모르는 형식 번호, 길이가 맞지 않는 파일)은 지우지 않고 그 뒤에 놓아 사람이
+  지우게 한다. [계약; ADR-0012 "위치와 쓰기"]
+- 보관 기한(1·7·30·90일, 기본 30일)은 머리의 시각만 읽어 지킨다. 키가 없어도 되고 아무것도 풀지 않는다. 시각이 지금에서
+  기한을 뺀 것보다 앞이면 지난 것이고, 지금보다 하루 넘게 뒤여도 지난 것으로 본다. 머리를 읽지 못한 파일과 이름의
+  UUID 와 머리의 id 가 다른 파일은 파일의 수정 시각으로 센다. [계약; 기한의 값은 소유자, 2026-11-30; ADR-0012 "보관 기한"]
+- "모두 지우기" 는 기록 키를 먼저 지우고 기록 파일과 `.tmp` 를 지운다. 키를 지우지 못하면 파일도 지우지 않는다.
+  [계약; ADR-0012 "지우기"]
 
 ## 4. 서명 확인
 
@@ -736,7 +791,8 @@ body    = 1*(%x00-09 / %x0B-FF)       ; LF 없는 UTF-8 JSON 값 하나
   코어는 한 번들로 나가고 인사에서 버전이 같아야 하므로(§7.5) 메시지마다 판을 싣지 않는다. 호환되지 않는 변경은
   이름의 판을 올리고 이 문서의 새 판을 낸다. [계약] `done` 과 `turn` 에 답하는 `error` 의 `resend`("다시
   보내기")는 이름의 판을 올리지 않고 더했다. 이 메시지를 읽는 앱(구현 단계 5, bunny-holes/sherpa#67)이 아직 없어
-  키를 더해 깨질 쪽이 없고, 앱은 처음부터 그 키를 읽는다. [계약]
+  키를 더해 깨질 쪽이 없고, 앱은 처음부터 그 키를 읽는다. [계약] 2026-12-01 에 앱이 메시지를 쓰고 읽는 코드가
+  들어갔다(아래 "앱이 쓰고 읽는 규칙").
 - 코어는 채팅 채널을 넷까지 둔다. 넷이 열려 있을 때 온 `open` 은 그 채널만 `N\tclose\t{"reason":"chat_limit"}`
   로 닫고 warn 로그를 남긴다(§12). 앱이 닫은 채널은 자리를 비운다. 1판의 앱은 채팅을 하나만 열고 새 채팅을 열면
   앞 채널을 닫으므로, 넷은 닫기가 늦게 닿는 동안의 여유다. [계약; ADR-0012 "앱과 코어 사이 채널", "메모리와 크기"]
@@ -774,6 +830,19 @@ body    = 1*(%x00-09 / %x0B-FF)       ; LF 없는 UTF-8 JSON 값 하나
 - 읽지 못한 `data`(UTF-8 JSON 객체가 아님, `type` 이 없거나 앱이 보내는 이 판의 메시지가 아님)는 `in_reply_to` 가
   `null` 인 `invalid_message` 이고, 모양이 틀린 `list_models`·`resume`·`turn`·`cancel` 은 `in_reply_to` 가 그 `type` 인
   `invalid_message` 다. 어느 것도 채널을 닫지 않는다. 같은 번들의 앱이 보냈다면 결함이다. [계약]
+- 앱이 쓰고 읽는 규칙(`SherpaAppChat` 의 `ChatRequest`·`ChatEvent`)은 아래와 같다. [계약]
+  - 앱은 키를 `type`, `provider`, `base_url`, `api_key`, `model`, `text` 의 차례로 쓰고, 없는 값은 키째 뺀다. `null`
+    을 쓰지 않는다. 문자열은 `"`, `\`, U+0020 미만의 문자만 이스케이프하므로 본문에 줄바꿈이 없다(§7.2).
+  - 앱은 코어가 거절할 것 가운데 셋을 보내기 전에 거른다. 앞의 세 제공자에 키 없이 가는 요청, 비었거나 64 KiB 를 넘는
+    `text`, `data` 하나에 들지 않는 `resume` 이다. 모델 id 는 1~256 바이트이고 제어 문자가 없어야 하며, OpenAI 호환의
+    base URL 은 끝의 `/` 를 떼고 앱이 출처를 읽을 수 있는 것만 보낸다(ADR-0012 "키"). 나머지는 코어가 판정한다.
+  - `resume` 의 `state` 는 받은 base64 글자를 한 바이트도 바꾸지 않고 싣는다. 앱은 그 값이 비어 있지 않고 base64
+    글자(`A-Z`, `a-z`, `0-9`, `+`, `/`, `=`)뿐인지만 보고, 풀지 않는다.
+  - 앱은 이 판의 코어가 쓰는 메시지만 읽는다. 모르는 `type`, 표에 없는 낱말(`status`, `reason`, `code`,
+    `in_reply_to`), 음수이거나 정수가 아닌 수, 1 보다 작은 `call_id`, 모델 id 로 받지 않는 `models` 의 항목,
+    `in_reply_to` 가 `"turn"` 이 아닌데 있는 `resend` 와 `"turn"` 인데 없는 `resend` 가 든 메시지는 통째로 읽지 않는다.
+    같은 번들의 코어가 썼다면 결함이다. 모르는 키는 지나친다. 읽지 못한 메시지를 받은 채팅을 어떻게 끝내는지는 채팅
+    세션이 정한다(bunny-holes/sherpa#67).
 
 #### 모델 목록
 
@@ -1849,6 +1918,23 @@ result         object | null
   열려 있던 채팅 채널 수 `chats_closed=M` 을 싣는다. 채팅 메시지는 debug 의
   `[app:mux:route] channel=N type=data bytes=B to=chat`(코어 → 앱)과 `from=chat`(앱 → 코어)으로 크기만 남긴다. [계약;
   줄은 `apple/sherpa-app/Sources/SherpaAppServer/AppServer.swift`]
+- 대화 기록 저장소(§3 "대화 기록 폴더와 파일")의 줄은 아래와 같다. 기록의 내용과 제목, 기록 키, 기록 id, 파일 이름과 폴더
+  경로는 싣지 않는다. [계약; ADR-0012 "로그"; 줄은 `apple/sherpa-app/Sources/SherpaAppChat/ChatHistoryStore.swift`]
+  - `info [app:history:prepare] records=N temporary_deleted=T orphaned_deleted=O key=<present|absent|unreadable|unchecked>`:
+    시작할 때 남은 기록 수, 지운 `.tmp` 수, 열 키가 없어 지운 기록 수다. `absent` 는 쓸 수 있는 키체인에 기록 키가
+    없는 것, `unreadable` 은 키체인이 답하지 못해 아무것도 지우지 않은 것, `unchecked` 는 폴더가 없어 키를 묻지 않은
+    것이다.
+  - `debug [app:history:save] bytes=<파일 바이트 수> ms=<걸린 시간>`
+  - `warn [app:history:list] records=N unreadable=U`: 읽을 수 없는 파일이 있는 목록.
+  - `warn [app:history:open] failure <까닭>`: 열지 못한 기록.
+  - `info [app:history:delete] deleted=<0|1>`, `info [app:history:delete-all] deleted=N`,
+    `info [app:history:prune] deleted=N kept=K`
+  - `warn [app:history:backup-mark] failure target=<folder|file> code=<Cocoa 오류 코드>`: 백업 제외 표시를 달지 못했다.
+  - 그 밖의 실패는 `error [app:history:<prepare|save|list|delete|delete-all|prune|expired>] failure <까닭>` 이다.
+  - 까닭은 `stage=key reason=<locked|missing_entitlement|malformed>`, `stage=key reason=keychain os_status=<OSStatus>`,
+    `reason=no_key`, `reason=folder_<link|not_folder|foreign_owner>`,
+    `reason=io step=<folder|list|open|read|write|sync|rename|delete> errno=<errno>`,
+    `reason=record_<format|version|authentication|contents|too_large>`, `reason=not_found` 가운데 하나다.
 - 코어 나가는 길(§7.1, `core/src/chat/egress.ts`)의 줄은 아래와 같다. URL, 요청 헤더와 본문, 키, URL 을 담는 오류
   메시지는 싣지 않는다. [계약; 줄은 `core/src/chat/egress.ts`]
   - `debug [core:egress:install] success global_fetch=refused global_websocket=refused ai_sdk_default_provider=refused`:
@@ -1933,11 +2019,12 @@ result         object | null
   코드와 오류 이름, 거부 사유, 뺀 `fetch` 선택지의 이름, `retry`, 걸린 시간, 바이트 수, 종료 코드와 신호, 상대의
   pid 와 서명 식별자, mux·앱·코어 버전, 확인 결과 낱말, 요청 봉투 `clientInfo` 의 이름과 버전, 채팅 제공자의 이름,
   모델 수와 요청 수, 차례의 끝난 까닭·단계 수·토큰 수, 대화의 메시지 수, 이은 대화의 지문이 같은지와 뺀 reasoning
-  part 수, AI SDK 경고의 종류와 그것이 가리키는 기능·설정 이름, AI SDK 의 제공자 id. [계약]
+  part 수, AI SDK 경고의 종류와 그것이 가리키는 기능·설정 이름, AI SDK 의 제공자 id, 저장한 대화의 수와 지운 수, 기록
+  파일의 바이트 수, `errno` 와 `OSStatus`. [계약]
 - 남기면 안 되는 값: MCP 메시지 본문, 도구 인자와 결과, 확인 미리보기, 제목·이름·전화번호·메일 주소·대화
   id·`native_locator`, 메시지와 메일 본문, 홈 경로와 사용자 이름이 든 경로(소켓 절대 경로 포함), API 키, 채팅
   메시지 본문, 대화 상태(`state`·`resume` 의 값), 제공자 요청·응답 몸, OpenAI 호환의 `base_url` 과 그 출처, 채팅의
-  모델 id, 모델이 지어낸 도구 이름. [계약;
+  모델 id, 모델이 지어낸 도구 이름, 대화 기록의 내용과 제목, 기록 키, 기록 id 와 기록 파일의 이름. [계약;
   아키텍처 품질 목표 6, worker-protocol 의 "Sensitive values"]
 
 ## 13. 시험 층
@@ -2190,6 +2277,25 @@ stdio 시험(`core/tests/stdio/**`, `bun run build` 뒤 `bun run test:stdio`). �
   결정기에 가서 그 답이 코어에 감, 앱이 닫은 채팅 채널의 확인은 창 없이 `unavailable`(`channel_closed`), 코어가 끝나면
   열려 있던 채팅에만 끝을 알리고 다시 뜬 코어의 번호가 1 부터임, 앱이 끝날 때 코어의 입력을 닫기 전에 채팅 채널을 닫음,
   빈 본문과 4 MiB 를 넘는 본문은 쓰지 않고 4 MiB 본문은 씀.
+- 채팅 모듈(`SherpaAppChatTests`, 프로세스를 띄우지 않는다):
+  - 비밀 저장소(`SecretTests`, bunny-holes/sherpa#65): 메모리 안 저장소로 API 키 칸과 기록 키를 보고, 프로필 없는 시험
+    실행기에서 키체인 구현이 모든 호출에 `unavailable` 로 답하는 것을 본다.
+  - 메시지(`ChatMessageTests`, §7.11): 앱이 쓰는 네 메시지의 글자, 키 없는 요청과 `text`·`resume` 의 한도, 줄바꿈과
+    따옴표가 든 글이 JSON 으로 되읽히고 본문에 줄바꿈이 없음, §7.11 "보기" 의 줄과 표의 낱말을 모두 읽음, 코어가 쓰지
+    않는 메시지를 읽지 않음, `state` 를 빠른 길과 파서가 같게 읽고 `data` 를 채운 것도 읽음, 요청과 상태를 찍어도 키와
+    글이 나오지 않음.
+  - 기록 파일(`ChatRecordFileTests`, §3): 봉하고 다시 열기, 형식의 글대로 바이트를 손으로 놓은 파일을 코드가 열고
+    코드가 쓴 바이트가 그 자리에 있음, 같은 기록이 매번 다른 바이트로 봉해지고 평문이 파일에 없음, 어느 한 바이트를
+    바꿔도 열리지 않음, 다른 시각·다른 대화·다른 자리의 상자와 다른 키가 열지 못함, 모르는 형식 번호와 맞지 않는 길이,
+    8 KiB·16 MiB 한도, 상자가 열려도 이 형식이 정하지 않은 내용은 읽지 않음, 제목의 80자·320바이트.
+  - 기록 저장소(`ChatHistoryStoreTests`, §3, §12): 임시 폴더와 메모리 안 키체인으로 돈다. 보는 것: 폴더 0700·파일
+    0600 과 둘의 백업 제외 xattr, 덮어쓸 때마다 새 inode 와 새 표시, 키체인이 답하지 못하면 저장하지 않고 폴더도 만들지
+    않음, 실패한 저장이 `.tmp` 를 남기지 않음, 여러 스레드의 저장, 목록의 차례와 읽을 수 없는 파일, 목록이 대화 상자를
+    풀지 않음, 링크를 따라가지 않고 파이프에서 멈추지 않음, 시작할 때 `.tmp` 를 지우고 모드와 표시를 다시 맞춤, 키가
+    없으면 기록을 지우고 키체인이 답하지 못하면 지우지 않음, 키를 한 실행에 한 번만 읽음, "모두 지우기" 가 키를 먼저
+    지우고 그 뒤 남은 파일은 새 키로도 열리지 않음, 보관 기한의 경계와 미래의 시각과 수정 시각, 링크이거나 폴더가 아닌
+    `chats/` 는 건드리지 않음, 로그 줄에 기록의 내용·id·경로가 없음. 소유자가 다른 폴더의 거절은 다른 사용자가 있어야
+    해서 시험이 없다.
 - 릴리스 빌드는 시험용 변수를 읽지 않음: 릴리스 중계에 시험용 변수를 줘도 기본 경로와 운영 요건을 쓴다. 게이트
   (`scripts/check-all.sh`)가 아래 이름이 DEBUG 빌드에는 있고 릴리스 빌드에는 없는지 본다. 보는 파일은 패키지의
   `sherpa-relay` 와 Xcode 가 빌드한 Debug·Release 번들의 `Sherpa`·`sherpa-relay` 다. Debug 앱 타깃은
@@ -2396,6 +2502,12 @@ not json\n                                                                      
   접근성 API 로 읽은 것이다. 앱 메뉴의 `Quit Sherpa`(`terminate:`)와 SIGTERM 은 0.2초 안에 §7.10 의 순서로 끝났고,
   서버가 뜨지 못한 앱도 그랬다. 내보낸 앱의 아이콘, 상태 메뉴 안의 Quit 단추, 메모리는 여전히 재지 않았다. [실측:
   live-evidence 2026-11-30]
+- 대화 기록 파일(§3 "대화 기록 폴더와 파일"): 앱은 임시 파일을 `F_FULLFSYNC` 로 밀어 넣고 `rename` 하지만 폴더는
+  밀어 넣지 않는다. 그래서 전원이 끊기면 마지막 저장이 빠지고 앞의 파일이 온전히 남을 수 있다고 본다. 재지 않았다.
+  실제 `~/Library/Application Support/Sherpa/chats/` 에서 `tmutil isexcluded` 가 `[Excluded]` 를 내는지와 Time Machine
+  백업에서 빠지는지도 재지 않았다. 시험은 임시 폴더에서 xattr 이 달리는 것만 본다(§13.2). 소유자가 다른 `chats/` 를
+  거절하는 길은 시험이 없다. 프로필이 있는 빌드의 실제 키체인으로 기록을 쓰고 여는 것은 프로필 뒤에
+  잰다(bunny-holes/sherpa#65, #67, #68).
 - 도구별 결과 스키마. Swift 와 ObjC 응답의 null 키 차이가 정리된 뒤 정한다.
 - 채팅의 글 차례(§7.11): 네 제공자의 실제 API 가 코어의 요청(Anthropic 의 `anthropic-version: 2026-10-21`, Google
   Interactions 의 `store: false`, OpenAI 의 옛 `include`)을 받는지, 실제 흐름과 흐름 안 오류의 모양이 시험의 손으로
