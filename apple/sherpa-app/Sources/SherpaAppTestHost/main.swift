@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SherpaAppChat
 import SherpaAppConnection
 import SherpaAppPlanner
 import SherpaAppServer
@@ -17,6 +18,9 @@ import SherpaAppServer
 // receiver of a channel logs what it hears. `chat refuse N` makes it turn the next message
 // away as a full queue does, and `--chat-state-delay <seconds>` is how long it takes to keep a
 // conversation state.
+//
+// With `--chats <folder>` the lines that begin with `session` drive the app's chat sessions over
+// those channels and keep their chats in that folder: see `SessionBoard`.
 
 /// `--print-configuration`: what this build resolves from its environment, one field a line.
 func printConfiguration() -> Never {
@@ -127,6 +131,7 @@ var decision: ConfirmationDecision? = .approved
 var timing = ServerTiming()
 var mcpEnabled = false
 var chatStateDelay = 0.0
+var chatFolder: String?
 var arguments = Array(CommandLine.arguments.dropFirst())
 while !arguments.isEmpty {
     let name = arguments.removeFirst()
@@ -142,6 +147,7 @@ while !arguments.isEmpty {
     case "--hello-timeout": timing.helloTimeout = Double(value) ?? 10
     case "--exit-handling-delay": timing.exitHandlingDelay = Double(value) ?? 0
     case "--chat-state-delay": chatStateDelay = Double(value) ?? 0
+    case "--chats": chatFolder = value
     case "--mcp":
         guard value == "on" || value == "off" else {
             logger.error("testhost:cli:arguments", "reason=invalid_mcp_value")
@@ -195,9 +201,11 @@ terminate.setEventHandler { @Sendable in
 }
 terminate.resume()
 let stateDelay = chatStateDelay
+let board = chatFolder.map { SessionBoard(server: server, folder: $0, logger: logger) }
 Thread.detachNewThread {
     var chats: [UInt64: (channel: ChatChannel, receiver: LoggingChatReceiver)] = [:]
     while let line = readLine() {
+        if let board, board.run(line) { continue }
         switch line {
         case "mcp on": server.setMCPEnabled(true)
         case "mcp off": server.setMCPEnabled(false)
