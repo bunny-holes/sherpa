@@ -97,10 +97,16 @@ final class PermissionCenter {
         }
     }
 
+    /// Whether `request` opens the Settings pane instead of asking: macOS asks once, and Full
+    /// Disk Access has no request at all. The button says which of the two it does.
+    func opensSettings(_ kind: PermissionKind) -> Bool {
+        let current = state(kind)
+        return current == .denied || current == .restricted || current == .writeOnly || kind == .fullDiskAccess
+    }
+
     /// Asks macOS where an API exists, otherwise opens the Settings pane.
     func request(_ kind: PermissionKind) {
-        let current = state(kind)
-        if current == .denied || current == .restricted || current == .writeOnly || kind == .fullDiskAccess {
+        if opensSettings(kind) {
             NSWorkspace.shared.open(kind.settingsURL)
             return
         }

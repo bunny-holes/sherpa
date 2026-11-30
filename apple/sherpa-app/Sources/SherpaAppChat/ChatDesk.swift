@@ -106,6 +106,48 @@ public struct ChatDeskSnapshot: Equatable, Sendable {
     public var notice: ChatDeskNotice?
 }
 
+/// What a turn without a new text would be, when the chat takes one (contract §7.11 "다시 보내기").
+public enum ChatResend: Equatable, Sendable {
+    /// After a turn that failed or was stopped.
+    case again
+    /// After a turn that ended at the step limit.
+    case `continue`
+}
+
+/// What the person can do in the open chat now.
+public enum ChatComposer: Equatable, Sendable {
+    /// No chat is open: no provider is chosen, or the OpenAI-compatible server has no base URL.
+    case noChat
+    /// A turn runs. The person can stop it, and `stopping` says they have.
+    case running(stopping: Bool)
+    case readOnly(ChatReadOnly)
+    /// The chat takes no further turn.
+    case stopped(ChatSessionStop)
+    /// A text can be sent, and with `resend` the conversation can be sent again without one.
+    case ready(resend: ChatResend?)
+}
+
+extension ChatDeskSnapshot {
+    /// Whether a new chat could ask its provider: one is chosen, and it has its key, or it is a
+    /// server of the person's own, which may need none.
+    public var isConnected: Bool {
+        guard availability == .ready, let address else { return false }
+        return address.baseURL != nil || keys[address.provider] == .saved
+    }
+
+    /// A turn that runs comes first, so that the person can stop it whatever else is true of the
+    /// chat.
+    public var composer: ChatComposer {
+        guard let chat else { return .noChat }
+        if let turn = chat.turn { return .running(stopping: turn.isStopping) }
+        if let readOnly { return .readOnly(readOnly) }
+        if let stop = chat.stop { return .stopped(stop) }
+        guard chat.canResend else { return .ready(resend: nil) }
+        if case .ending(.done(.stepLimit))? = chat.transcript.items.last { return .ready(resend: .continue) }
+        return .ready(resend: .again)
+    }
+}
+
 /// Everything the chat window does that is not drawing: which provider and model a new chat takes,
 /// the providers' keys, the one chat that is open, the saved chats, and how long they stay
 /// (ADR-0012 구현 단계 5).

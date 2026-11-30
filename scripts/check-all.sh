@@ -116,7 +116,7 @@ log info "check:swift:success" "packages=4"
 # 이름은 16 바이트 이상이어야 한다. 여기서는 패키지의 중계를 보고, 번들의 앱과 중계는 3.1 에서 본다.
 readonly APP_PACKAGE="$REPO_ROOT/apple/sherpa-app"
 readonly RELAY_TEST_VARIABLES="SHERPA_APP_SOCKET SHERPA_APP_REQUIREMENT"
-readonly APP_TEST_VARIABLES="SHERPA_APP_SOCKET SHERPA_TEST_CORE_BIN SHERPA_RELAY_REQUIREMENT SHERPA_CORE_REQUIREMENT"
+readonly APP_TEST_VARIABLES="SHERPA_APP_SOCKET SHERPA_TEST_CORE_BIN SHERPA_RELAY_REQUIREMENT SHERPA_CORE_REQUIREMENT SHERPA_TEST_STATE_FOLDER"
 # 이름이 DEBUG 실행 파일에는 있고 릴리스 실행 파일에는 없어야 한다. 인자: 이름표, DEBUG 파일, 릴리스 파일, 이름들.
 check_test_variables() {
   local label="$1" debug_file="$2" release_file="$3" name

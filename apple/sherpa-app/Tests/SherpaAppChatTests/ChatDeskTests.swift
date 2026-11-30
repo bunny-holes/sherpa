@@ -919,4 +919,120 @@ struct ChatDeskTests {
         #expect(try rig.history.store().record(id).transcript.items == [.person("안녕"), .ending(.interrupted)])
         #expect(desk.snapshot.chat == nil)
     }
+
+    // MARK: what the person can do
+
+    @Test func saysWhatThePersonCanDoInTheOpenChat() {
+        var shot = ChatDeskSnapshot(
+            availability: .ready, provider: .anthropic, baseURL: "", address: .anthropic, keys: [:], model: nil,
+            retention: .standard, pendingRetention: nil, entries: [], listFailure: nil, chat: nil, readOnly: nil,
+            notice: nil)
+        #expect(shot.composer == .noChat)
+
+        var chat = ChatSnapshot(
+            id: ChatRecordID(), address: .anthropic, model: nil, modelIsOpen: true, transcript: ChatTranscript(),
+            turn: nil, isConnected: false, canResend: false, stop: nil, notice: nil, lastDone: nil, models: .notAsked,
+            saveFailure: nil, returnedText: nil, writes: 0)
+        shot.chat = chat
+        #expect(shot.composer == .ready(resend: nil))
+
+        // A turn without a new text is "again" after a failure and "continue" after the step limit.
+        chat.canResend = true
+        chat.transcript.items = [.person("안녕"), .ending(.failed(.network, status: nil))]
+        shot.chat = chat
+        #expect(shot.composer == .ready(resend: .again))
+        chat.transcript.items = [.person("안녕"), .answer("…"), .ending(.done(.stepLimit))]
+        shot.chat = chat
+        #expect(shot.composer == .ready(resend: .continue))
+
+        // A chat that takes no turn says why, and offers none again.
+        chat.stop = .full
+        shot.chat = chat
+        #expect(shot.composer == .stopped(.full))
+        shot.readOnly = .noKey
+        #expect(shot.composer == .readOnly(.noKey))
+
+        // A turn that runs can be stopped whatever else is true of the chat.
+        chat.turn = ChatLiveTurn(text: nil, items: [], isStopping: false)
+        shot.chat = chat
+        #expect(shot.composer == .running(stopping: false))
+        chat.turn?.isStopping = true
+        shot.chat = chat
+        #expect(shot.composer == .running(stopping: true))
+    }
+
+    @Test func saysAFailedTurnOnceAndCountsNoTokensForIt() {
+        var chat = ChatSnapshot(
+            id: ChatRecordID(), address: .anthropic, model: nil, modelIsOpen: false, transcript: ChatTranscript(),
+            turn: nil, isConnected: true, canResend: true, stop: nil, notice: nil,
+            lastDone: ChatDone(reason: .stop, inputTokens: 12, outputTokens: 9, resend: false), models: .notAsked,
+            saveFailure: nil, returnedText: nil, writes: 1)
+        let rejected = ChatFailure(inReplyTo: .turn, code: .providerAuth, retryable: false, status: 401, resend: true)
+
+        // A turn that ended with its answer: its tokens are the conversation's last.
+        chat.transcript.items = [.person("안녕"), .answer("네.")]
+        #expect(chat.closingDone == chat.lastDone)
+        #expect(!chat.noticeIsInTranscript)
+
+        // The core refused a turn before a state kept its text. Only the notice says so, and the
+        // conversation still ends with the turn before.
+        chat.notice = .failed(rejected)
+        #expect(!chat.noticeIsInTranscript)
+        #expect(chat.closingDone == chat.lastDone)
+
+        // A state kept the text, so the conversation carries a mark that says the same. The screen
+        // says it once, and the tokens of the turn before are not this turn's.
+        chat.transcript.items += [.person("다시"), .ending(.failed(.providerAuth, status: 401))]
+        #expect(chat.noticeIsInTranscript)
+        #expect(chat.closingDone == nil)
+
+        // Another failure than the mark's is said beside it.
+        chat.notice = .failed(ChatFailure(inReplyTo: .turn, code: .providerAuth, retryable: false, status: 403))
+        #expect(!chat.noticeIsInTranscript)
+        chat.notice = .failed(ChatFailure(inReplyTo: .turn, code: .network, retryable: true, resend: true))
+        #expect(!chat.noticeIsInTranscript)
+        chat.notice = .notSent(.noKey)
+        #expect(!chat.noticeIsInTranscript)
+
+        // A saved chat that is opened again has the mark and no notice.
+        chat.notice = nil
+        #expect(!chat.noticeIsInTranscript)
+        #expect(chat.closingDone == nil)
+
+        // A turn its channel ended under counts no tokens either. One the person stopped is a
+        // `done`.
+        chat.transcript.items = [.person("안녕"), .ending(.interrupted)]
+        #expect(chat.closingDone == nil)
+        chat.transcript.items = [.person("안녕"), .ending(.done(.aborted))]
+        #expect(chat.closingDone == chat.lastDone)
+    }
+
+    @Test func saysWhetherAnAIIsConnected() throws {
+        var shot = ChatDeskSnapshot(
+            availability: .ready, provider: nil, baseURL: "", address: nil, keys: [:], model: nil,
+            retention: .standard, pendingRetention: nil, entries: [], listFailure: nil, chat: nil, readOnly: nil,
+            notice: nil)
+        // No provider is chosen.
+        #expect(!shot.isConnected)
+
+        // A provider whose origin Sherpa fixes needs its key.
+        shot.provider = .anthropic
+        shot.address = .anthropic
+        shot.keys = [.anthropic: .missing]
+        #expect(!shot.isConnected)
+        shot.keys = [.anthropic: .unreadable(.locked)]
+        #expect(!shot.isConnected)
+        shot.keys = [.anthropic: .saved]
+        #expect(shot.isConnected)
+
+        // A server of the person's own may need none.
+        shot.provider = .openAICompatible
+        shot.address = try #require(ChatAddress(openAICompatible: "https://models.example/v1"))
+        shot.keys = [.openAICompatible: .missing]
+        #expect(shot.isConnected)
+
+        // A build that cannot keep a key connects nothing.
+        shot.availability = .unavailable
+        #expect(!shot.isConnected)
+    }
 }
