@@ -12,6 +12,7 @@ let package = Package(
         .library(name: "SherpaAppConnection", targets: ["SherpaAppConnection"]),
         .library(name: "SherpaAppServer", targets: ["SherpaAppServer"]),
         .library(name: "SherpaAppPlanner", targets: ["SherpaAppPlanner"]),
+        .library(name: "SherpaAppChat", targets: ["SherpaAppChat"]),
         .library(name: "SherpaRelayKit", targets: ["SherpaRelayKit"]),
         // The process tests start this relay as swift build wrote it (contract §13.2). The
         // bundled relay is the project's sherpa-relay target, built from the same main.swift.
@@ -47,6 +48,9 @@ let package = Package(
                 .product(name: "SherpaPlannerService", package: "eventkit-service"),
             ]
         ),
+        // The app's side of the in-app chat (ADR-0012): the provider API keys and the key of the
+        // saved chats in the data protection keychain. No AppKit.
+        .target(name: "SherpaAppChat", linkerSettings: [.linkedFramework("Security")]),
         .executableTarget(
             name: "SherpaAppTestHost",
             dependencies: ["SherpaAppConnection", "SherpaAppServer", "SherpaAppPlanner"]
@@ -61,6 +65,7 @@ let package = Package(
             name: "SherpaAppServerTests",
             dependencies: ["SherpaAppServer", "SherpaAppConnection", workerProtocol]
         ),
+        .testTarget(name: "SherpaAppChatTests", dependencies: ["SherpaAppChat"]),
         // Starts the programs above as `swift build` wrote them (contract §13.2).
         .testTarget(name: "SherpaAppProcessTests", dependencies: ["SherpaAppConnection"]),
     ]
