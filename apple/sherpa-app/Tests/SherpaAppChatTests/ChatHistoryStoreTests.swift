@@ -12,7 +12,7 @@ private let day: Int64 = 24 * 60 * 60 * 1_000
 // MARK: what the tests stand the store on
 
 /// The lines the store logged, in order.
-private final class LogLines: @unchecked Sendable {
+final class LogLines: @unchecked Sendable {
     private let lock = NSLock()
     private var kept: [String] = []
 
@@ -31,7 +31,7 @@ private final class LogLines: @unchecked Sendable {
     }
 }
 
-private final class TestClock: @unchecked Sendable {
+final class TestClock: @unchecked Sendable {
     private let lock = NSLock()
     private var date = Date(timeIntervalSince1970: 1_796_000_000)
 
@@ -108,7 +108,7 @@ private final class Names: @unchecked Sendable {
 }
 
 /// A home that holds no folder yet, a keychain in memory, a clock and the log.
-private struct History: Sendable {
+struct History: Sendable {
     let root: String
     let folder: String
     let secrets = InMemorySecretStore()
@@ -833,4 +833,82 @@ func deletesNoFileWhenTheKeyCannotBeDeleted(failure: SecretStoreError) throws {
     #expect(ChatHistoryStore.timestamp(Date(timeIntervalSince1970: 1_796_000_000)) == 1_796_000_000_000)
     #expect(
         ChatHistoryStore.folder(home: "/Users/someone") == "/Users/someone/Library/Application Support/Sherpa/chats")
+}
+
+// MARK: one writer a chat (contract §3, §7.3)
+
+@Test func writesAChatForItsLastWriterOnly() throws {
+    let history = try History()
+    defer { history.remove() }
+    let store = history.store()
+    let record = sampleRecord()
+    let first = store.writer(of: record.id)
+    #expect(try store.save(record, as: first))
+    // Whoever asks later is the chat's writer from there.
+    let second = store.writer(of: record.id)
+    var later = record
+    later.transcript.items.append(.person("이어서"))
+    #expect(try !store.save(later, as: first))
+    #expect(try store.record(record.id) == record)
+    #expect(try store.save(later, as: second))
+    #expect(try store.record(record.id) == later)
+    // A writer writes its own chat and no other.
+    let other = sampleRecord()
+    #expect(try !store.save(other, as: second))
+    #expect(history.names == [record.id.fileName])
+    let skipped = history.lines.all.filter { $0 == "info [app:history:save] status=skipped reason=not_writer" }
+    #expect(skipped.count == 2)
+}
+
+@Test func givesAChatToWhoeverReadsItToContinueIt() throws {
+    let history = try History()
+    defer { history.remove() }
+    let store = history.store()
+    let record = sampleRecord()
+    let first = store.writer(of: record.id)
+    #expect(try store.save(record, as: first))
+    let (read, second) = try store.reopened(record.id)
+    #expect(read == record)
+    #expect(second.id == record.id)
+    #expect(try !store.save(record, as: first))
+    #expect(try store.save(record, as: second))
+
+    // A chat that cannot be read changes hands to no one.
+    let sealed = try history.bytes(record.id)
+    var broken = sealed
+    broken[50] ^= 0x01
+    try history.put(broken, as: record.id)
+    #expect(throws: ChatHistoryFailure.record(.authentication)) { try store.reopened(record.id) }
+    #expect(throws: ChatHistoryFailure.notFound) { try store.reopened(ChatRecordID()) }
+    #expect(try store.save(record, as: second))
+    #expect(try store.record(record.id) == record)
+}
+
+@Test func writesNothingForAChatThatWasDeleted() throws {
+    let history = try History()
+    defer { history.remove() }
+    let store = history.store()
+    let record = sampleRecord()
+    let writer = store.writer(of: record.id)
+    #expect(try store.save(record, as: writer))
+    try store.delete(record.id)
+    #expect(try !store.save(record, as: writer))
+    #expect(history.names.isEmpty)
+
+    // Every chat deleted: the writer of each writes no more, that of a chat that was never saved
+    // too, and no key is made for them.
+    let saved = sampleRecord()
+    let unsaved = sampleRecord()
+    let one = store.writer(of: saved.id)
+    let two = store.writer(of: unsaved.id)
+    #expect(try store.save(saved, as: one))
+    try store.deleteAll()
+    #expect(try !store.save(saved, as: one))
+    #expect(try !store.save(unsaved, as: two))
+    #expect(history.names.isEmpty)
+    #expect(history.secrets.names.isEmpty)
+    // A writer asked for after that writes the chat under a new key.
+    let again = store.writer(of: unsaved.id)
+    #expect(try store.save(unsaved, as: again))
+    #expect(history.names == [unsaved.id.fileName])
 }

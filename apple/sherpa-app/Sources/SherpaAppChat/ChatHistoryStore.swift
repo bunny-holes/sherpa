@@ -79,6 +79,17 @@ public struct ChatHistoryStart: Equatable, Sendable {
     public var orphanedDeleted = 0
 }
 
+/// The right to write one saved chat's file. A chat has one writer at a time, whoever asked for it
+/// last. A state that reaches an earlier writer late (contract §7.3) is then not written over what
+/// the later one continues from, and nothing is written for a chat the person has deleted.
+public final class ChatRecordWriter: Sendable {
+    public let id: ChatRecordID
+
+    fileprivate init(id: ChatRecordID) {
+        self.id = id
+    }
+}
+
 /// The saved chats on disk (ADR-0012 "대화 기록"): one sealed file a chat in `chats/`, written
 /// whole each time and kept out of backups. The app is the only writer of the folder. One call
 /// runs at a time; a save waits for the device, so no call belongs on the main thread.
@@ -95,6 +106,12 @@ public final class ChatHistoryStore: @unchecked Sendable {
     private let lock = NSLock()
     /// The history key, read once and kept until the app ends or every chat is deleted.
     private var key: SymmetricKey?
+    /// Each chat's writer while it lives. A chat that is not here has none.
+    private var writers: [ChatRecordID: WeakWriter] = [:]
+
+    private struct WeakWriter {
+        weak var writer: ChatRecordWriter?
+    }
 
     public init(
         folder: String, keys: HistoryKeyStore, log: SherpaLogger, now: @escaping @Sendable () -> Date = { Date() }
@@ -170,13 +187,59 @@ public final class ChatHistoryStore: @unchecked Sendable {
         }
     }
 
-    /// Writes the chat's file in place of the one there (ADR-0012 "위치와 쓰기"): a new file of
-    /// mode 0600 beside it, pushed to the device, then renamed over it. So a crash at any moment
-    /// leaves the earlier file or the new one whole.
-    public func save(_ record: ChatRecord) throws(ChatHistoryFailure) {
-        let started = ContinuousClock.now
+    /// Makes the caller the chat's writer in place of whoever was: for a chat that has no file
+    /// yet, and for one whose conversation the caller holds already.
+    public func writer(of id: ChatRecordID) -> ChatRecordWriter {
         lock.lock()
         defer { lock.unlock() }
+        return claim(id)
+    }
+
+    /// One saved chat, whole, with the caller as its writer from this moment. What an earlier
+    /// writer still holds is no longer written, so the caller continues from what it reads here.
+    /// A chat that cannot be read keeps the writer it had.
+    public func reopened(
+        _ id: ChatRecordID
+    ) throws(ChatHistoryFailure) -> (record: ChatRecord, writer: ChatRecordWriter) {
+        lock.lock()
+        defer { lock.unlock() }
+        let record = try read(id)
+        return (record, claim(id))
+    }
+
+    private func claim(_ id: ChatRecordID) -> ChatRecordWriter {
+        writers = writers.filter { $0.value.writer != nil }
+        let writer = ChatRecordWriter(id: id)
+        writers[id] = WeakWriter(writer: writer)
+        return writer
+    }
+
+    /// Writes the chat's file in place of the one there (ADR-0012 "위치와 쓰기"): a new file of
+    /// mode 0600 beside it, pushed to the device, then renamed over it. So a crash at any moment
+    /// leaves the earlier file or the new one whole. Nothing is written, and the answer is false,
+    /// when `writer` is no longer the chat's writer: another has continued the chat since, or
+    /// the chat was deleted.
+    public func save(_ record: ChatRecord, as writer: ChatRecordWriter) throws(ChatHistoryFailure) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard writer.id == record.id, writers[record.id]?.writer === writer else {
+            log.info("app:history:save", "status=skipped reason=not_writer")
+            return false
+        }
+        try write(record)
+        return true
+    }
+
+    /// The write itself, whoever asks. The app saves as a chat's writer; the tests of the file
+    /// and of the folder need none.
+    func save(_ record: ChatRecord) throws(ChatHistoryFailure) {
+        lock.lock()
+        defer { lock.unlock() }
+        try write(record)
+    }
+
+    private func write(_ record: ChatRecord) throws(ChatHistoryFailure) {
+        let started = ContinuousClock.now
         do {
             // Before a key is made: nothing is made for a folder that is not the app's own.
             _ = try folderExists()
@@ -246,6 +309,10 @@ public final class ChatHistoryStore: @unchecked Sendable {
     public func record(_ id: ChatRecordID) throws(ChatHistoryFailure) -> ChatRecord {
         lock.lock()
         defer { lock.unlock() }
+        return try read(id)
+    }
+
+    private func read(_ id: ChatRecordID) throws(ChatHistoryFailure) -> ChatRecord {
         do throws(ChatHistoryFailure) {
             guard try folderExists() else { throw .notFound }
             // The file before the key: a chat that is not there is not found, whatever the
@@ -261,11 +328,13 @@ public final class ChatHistoryStore: @unchecked Sendable {
         }
     }
 
-    /// Deletes one saved chat. Deleting one that is not there succeeds.
+    /// Deletes one saved chat. Deleting one that is not there succeeds. The chat has no writer
+    /// afterwards, so a state that is still on its way does not bring the file back.
     public func delete(_ id: ChatRecordID) throws(ChatHistoryFailure) {
         lock.lock()
         defer { lock.unlock() }
         do throws(ChatHistoryFailure) {
+            writers[id] = nil
             var deleted = 0
             if try folderExists() {
                 if unlink(path(id.fileName)) == 0 {
@@ -282,7 +351,8 @@ public final class ChatHistoryStore: @unchecked Sendable {
     }
 
     /// Deletes every saved chat: the key first, then the files. A file it does not reach can no
-    /// longer be opened (ADR-0012 "지우기"). When the key cannot be deleted, no file is.
+    /// longer be opened (ADR-0012 "지우기"). When the key cannot be deleted, no file is. No chat
+    /// has a writer afterwards.
     @discardableResult
     public func deleteAll() throws(ChatHistoryFailure) -> Int {
         lock.lock()
@@ -294,6 +364,7 @@ public final class ChatHistoryStore: @unchecked Sendable {
                 throw .key(error)
             }
             key = nil
+            writers.removeAll()
             var deleted = 0
             var failed: Int32?
             if try folderExists() {
