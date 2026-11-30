@@ -28,8 +28,9 @@ Sherpa.app first:
    the app from this repository (`docs/contracts/app-connection-v1.md`, §2
    "번들 빌드") and move it there.
 2. Open Sherpa.app and turn on **MCP Server** in its menu bar menu, or the
-   switch at the top of the window that **Show Sherpa Status…** opens. It is off
-   at the first launch, and while it is off the app turns every agent away.
+   switch of the **MCP server** tile in the window that **Show Sherpa
+   Status…** opens. It is off at the first launch, and while it is off the app
+   turns every agent away.
 
 Then add the plugin. Your GitHub account needs access to the private
 `bunny-holes/plug-hole` repository.
@@ -55,7 +56,7 @@ start that an under-development feature is enabled.
 new session loads the skills and starts the server; an open session keeps what
 it already loaded. With the plugin installed, you do not need the
 `claude mcp add` or `codex mcp add` commands behind the **?** button of the
-status window's MCP row; those register the same relay without the plugin.
+status window's MCP tile; those register the same relay without the plugin.
 
 ## Prerequisites
 

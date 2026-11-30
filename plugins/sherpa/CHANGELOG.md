@@ -11,6 +11,16 @@ manner: "버전별로 Added·Changed·Fixed 를 나누고 긴 실측 근거는 l
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-01
+
+README 만 바뀌었다. 스킬과 `.mcp.json` 은 0.9.2 와 같다.
+
+### Changed
+
+- Sherpa.app 의 상태 창이 "AI chat" 과 "MCP server" 두 타일을 나란히 두게 됐다. 두 README 가 MCP 스위치의 자리를 "창 맨
+  위" 대신 "MCP server 타일" 로, 연결 명령의 자리를 "MCP 줄" 대신 "MCP 타일의 **?** 단추 뒤" 로
+  적는다(bunny-holes/sherpa#67).
+
 ## [0.9.2] - 2026-11-22
 
 매니페스트와 README 의 저장소 주소만 바뀌었다. 스킬과 `.mcp.json` 은 0.9.1 과 같다.
