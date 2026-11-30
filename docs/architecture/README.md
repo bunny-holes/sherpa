@@ -119,7 +119,12 @@ server (`SherpaAppServer`) opens and closes chat channels on the core. It hands
 their messages unread to the chat's receiver, in the order the core wrote them
 and before it handles the frame that follows, and it leaves a chat's channel
 and the confirmation windows of its calls alone when the MCP switch goes off.
-No screen opens a chat yet (bunny-holes/sherpa#67). The core reads only the pipes
+That receiver is the chat's session (`ChatSession` in `SherpaAppChat`). It
+sends each turn with the key it reads for that message alone, writes what every
+`state` brings to the chat's record before it returns, and gives the saved
+conversation back on a new channel once the one under the chat has ended
+(contract §7.11 "앱의 채팅 세션"). No screen opens a chat yet
+(bunny-holes/sherpa#67). The core reads only the pipes
 the app opened for it (contract §7.1), listens on no socket, and reads no
 configuration from the directory it runs in: its build turns off the `.env`,
 `bunfig.toml`, `tsconfig.json` and `package.json` files a Bun standalone
@@ -155,8 +160,11 @@ forbidden. The API key reaches the core only inside the message that needs it
 (a model list or a turn) on the pipe. The app keeps it in its data protection
 keychain through `SherpaAppChat` (`KeychainSecretStore`, `APIKeyStore`). The
 same module holds the app's side of `sherpa.chat.v1` (`ChatRequest`,
-`ChatEvent`) and the saved chats (`ChatRecordFile`, `ChatHistoryStore`). No
-chat session or screen uses the module yet (bunny-holes/sherpa#67). A build without the provisioning
+`ChatEvent`), the saved chats (`ChatRecordFile`, `ChatHistoryStore`) and the
+session that runs one chat over the server's channels (`ChatSession`), so it
+depends on `SherpaAppServer`. The gate runs a session against the built core
+with a loopback port where nothing listens as its provider (contract §13.3). No
+screen uses the module yet (bunny-holes/sherpa#67). A build without the provisioning
 profile of the App ID cannot use that keychain: its writes fail with
 `errSecMissingEntitlement` while a query still answers "not found", so the
 store proves the keychain usable before it reports a secret missing
