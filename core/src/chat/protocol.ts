@@ -29,8 +29,8 @@ export const chatLimits = {
   /** The person's text in one `turn`. */
   textBytes: 64 * 1024,
   /**
-   * A `data` body (§7.4). The core writes none larger: a conversation's `state` that would pass
-   * it is not written, and the turn ends (§7.11 "대화 상태").
+   * A `data` body (§7.4). The core writes none larger, and no conversation's `state` whose
+   * `resume` would be larger: such a state is not written, and the turn ends (§7.11 "대화 상태").
    */
   dataBytes: 4 * 1024 * 1024,
   /**

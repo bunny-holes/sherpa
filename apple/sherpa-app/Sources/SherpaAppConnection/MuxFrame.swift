@@ -60,6 +60,8 @@ public struct MuxFrame: Equatable, Sendable {
 public enum MuxChannelKind: String, Sendable {
     /// One relay connection, one MCP connection in the core (§7.6). The MCP switch closes these.
     case mcp
+    /// One in-app chat (§7.11). The app opens and closes it; the MCP switch leaves it open.
+    case chat
 }
 
 /// Which end wrote the frame. The table of allowed channel and type pairs differs by direction.

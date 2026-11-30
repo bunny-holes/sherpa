@@ -6,8 +6,7 @@ import Testing
 // The DEBUG test host (Sherpa.app's server without its menu) with signed relays and the fake
 // core (contract §3–§9, §13.2). Every test has its own socket and core.
 
-private let capabilities =
-    #"{"kind":"request","protocol_version":"2.0.0","application_contract":"sherpa.planner.v2","request_id":"app-1","operation_id":"app-1","capability":"capabilities","payload":{"schema":"sherpa.planner.capabilities.request.v2"},"deadline_ms":30000,"idempotency_key":"app-1","policy":{"effect":"read","required_evidence":"none","artifact_directory":null}}"#
+private let capabilities = plannerCapabilitiesRequest
 
 @Suite struct HostProcessTests {
     @Test func servesEachRelayOnItsOwnChannelOfOneCore() async throws {

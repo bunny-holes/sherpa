@@ -56,6 +56,12 @@ export interface ChatOptions {
 const errorType = (error: unknown) => (error instanceof Error ? error.name : typeof error);
 
 /**
+ * How many bytes longer the `resume` that hands a state back is than the `state` that brought
+ * it (§7.11 "이어 쓰기"): the two bodies differ in their type word alone.
+ */
+const RESUME_EXTRA_BYTES = "resume".length - "state".length;
+
+/**
  * Where a `list_models` or a `turn` goes: the origin the egress lets out and the base its paths
  * join. The person's base URL is refused here, before anything leaves, unless the egress allows it.
  */
@@ -379,8 +385,10 @@ class ChatSession {
 
   /**
    * The conversation's `state` as it stands (§7.11 "대화 상태"): whether it says the chat is
-   * full, and what writes it once what comes before it is out; or `null` when it would not fit
-   * one `data` (§7.4): the chat then takes no later turn, and the turn ends.
+   * full, and what writes it once what comes before it is out; or `null` when the `resume` that
+   * hands it back would not fit one `data` (§7.4): the chat then takes no later turn, and the
+   * turn ends. A state the app kept but could not send back would be a chat that no new channel
+   * can go on with.
    */
   private stateWriter(
     identity: ChatIdentity,
@@ -397,7 +405,7 @@ class ChatSession {
     const body = JSON.stringify(event);
     // Base64 and the keys around it are ASCII: each character is a byte.
     const fields = `channel=${this.channel.id} bytes=${body.length}`;
-    if (body.length > this.dataBytes) {
+    if (body.length + RESUME_EXTRA_BYTES > this.dataBytes) {
       log.error(`[core:chat:state] failure ${fields} reason=too_large`);
       this.conversation.fill();
       return null;

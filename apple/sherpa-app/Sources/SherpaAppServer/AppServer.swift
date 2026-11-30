@@ -4,8 +4,8 @@ import SherpaAppConnection
 import SherpaWorkerProtocol
 
 /// Sherpa.app's socket server: it accepts and checks relays, writes their preface, runs one
-/// core, multiplexes every relay session onto it, and serves the core's work and
-/// confirmation requests (contract §3–§9). All mutable state sits behind one condition.
+/// core, multiplexes every relay session and every in-app chat onto it, and serves the core's
+/// work and confirmation requests (contract §3–§9). All mutable state sits behind one condition.
 public final class AppServer: @unchecked Sendable {
     public typealias StatusObserver = @Sendable (ServerStatus) -> Void
 
@@ -31,6 +31,12 @@ public final class AppServer: @unchecked Sendable {
     /// The open `mcp` channels, one per relay (§7.3). The MCP switch closes these and only these,
     /// and a confirmation whose call came on one of them is an `mcp` one (§9).
     private var channels: [UInt64: RelayConnection] = [:]
+    /// The open `chat` channels (§7.11). The MCP switch leaves them open, and a confirmation
+    /// whose call came on one of them is a `chat` one (§9).
+    private var chats: [UInt64: ChatEntry] = [:]
+    /// The chat channels of this core that ended on the app's side. What the core wrote before
+    /// it read their `close` still goes to their receivers (§7.3); a core uses no number twice.
+    private var closedChats: [UInt64: ChatEntry] = [:]
     private var connections: [Int: RelayConnection] = [:]
     private var nextConnectionID = 0
     /// The confirmations shown or waiting, each with the kind of the channel its call came on
@@ -152,10 +158,16 @@ public final class AppServer: @unchecked Sendable {
         }
         shuttingDown = true
         status.shuttingDown = true
+        // The chats end with the app: the core stops what runs on them, so their turns ask for
+        // no more work while the app waits for the requests it already has (§7.10).
+        let chatting = closeChatsLocked()
         state.broadcast()
         publishLocked()
         state.unlock()
-        logger.info("app:server:shutdown", "status=start outstanding_requests=\(workers.outstandingCount)")
+        logger.info(
+            "app:server:shutdown",
+            "status=start outstanding_requests=\(workers.outstandingCount) chats_closed=\(chatting.count)")
+        chatting.forEach { $0.end(.shuttingDown) }
 
         // Requests that arrive from now on are refused, so this wait does not grow.
         workers.waitUntilIdle(limit: configuration.timing.shutdownWorkLimit)
@@ -332,6 +344,9 @@ public final class AppServer: @unchecked Sendable {
         let closing = Array(channels.values)
         for connection in closing { connections[connection.id] = nil }
         channels.removeAll()
+        let chatting = Array(chats.values)
+        chats.removeAll()
+        closedChats.removeAll()
         pendingConfirmations.removeAll()
         status.sessions = connections.count
         let endedAt = monotonicSeconds()
@@ -352,14 +367,19 @@ public final class AppServer: @unchecked Sendable {
             Thread.sleep(forTimeInterval: configuration.timing.exitHandlingDelay)
         }
 
+        let fields =
+            "pid=\(process.pid) \(termination.logFields) sessions_closed=\(closing.count) "
+            + "chats_closed=\(chatting.count)"
         if planned {
-            logger.info("app:core:exit", "pid=\(process.pid) \(termination.logFields) sessions_closed=\(closing.count)")
+            logger.info("app:core:exit", fields)
         } else {
-            logger.error(
-                "app:core:exit", "pid=\(process.pid) \(termination.logFields) sessions_closed=\(closing.count)")
+            logger.error("app:core:exit", fields)
         }
         // A session lives in the core, so every relay ends with 75 and reconnects (§7.8).
         closing.forEach { $0.closeAfterFlush() }
+        // A chat's conversation lived there too: it goes on only in a new channel that resumes
+        // the state the app kept (§7.8).
+        chatting.forEach { $0.end(.coreEnded) }
         confirmations.withdrawAll()
         guard !planned, !incompatible else { return }
         scheduleRestart(after: endedAt, startedAt: startedAt, generation: process.generation)
@@ -396,15 +416,24 @@ public final class AppServer: @unchecked Sendable {
     /// Frames from one core, in order. Returns false once that core is no longer handled.
     private func coreFrames(_ frames: [MuxFrame], from process: CoreProcess) -> Bool {
         for frame in frames {
-            if let violation = handle(frame, from: process) {
+            var afterUnlock: (() -> Void)?
+            if let violation = handle(frame, from: process, afterUnlock: &afterUnlock) {
                 coreViolated(violation, process: process)
                 return false
             }
+            // A chat's receiver hears of its frame here: without the lock, and before the next
+            // frame is handled, so the state it keeps is kept before the request that follows
+            // it runs (§7.11 "대화 상태").
+            afterUnlock?()
         }
         return true
     }
 
-    private func handle(_ frame: MuxFrame, from process: CoreProcess) -> MuxViolation? {
+    /// Handles one frame under the lock. `afterUnlock` is what the frame still asks for once
+    /// the lock is released.
+    private func handle(
+        _ frame: MuxFrame, from process: CoreProcess, afterUnlock: inout (() -> Void)?
+    ) -> MuxViolation? {
         state.lock()
         guard core === process else {
             state.unlock()
@@ -417,6 +446,9 @@ public final class AppServer: @unchecked Sendable {
         }
         defer { state.unlock() }
         if frame.channel != 0 {
+            if let chat = chats[frame.channel] ?? closedChats[frame.channel] {
+                return route(frame, to: chat, from: process, afterUnlock: &afterUnlock)
+            }
             let connection = channels[frame.channel]
             switch frame.type {
             case "data":
@@ -575,11 +607,12 @@ public final class AppServer: @unchecked Sendable {
         MuxFrame(channel: 0, type: "confirmation", json: #"{"id":\#(id),"decision":"\#(decision.rawValue)"}"#)
     }
 
-    /// Under the lock: the kind of an open channel in the app's own table, or nil for a number
-    /// that is not open, one that closed or that this core never opened. The table holds `mcp`
-    /// channels only, as the app opens no other kind yet.
+    /// Under the lock: the kind of an open channel in the app's own tables, or nil for a number
+    /// that is not open, one that closed or that this core never opened.
     private func openKind(_ channel: UInt64) -> MuxChannelKind? {
-        channels[channel] == nil ? nil : .mcp
+        if channels[channel] != nil { return .mcp }
+        if chats[channel] != nil { return .chat }
+        return nil
     }
 
     private func answer(_ job: WorkerJob, _ output: WorkerOutput) {
@@ -591,6 +624,111 @@ public final class AppServer: @unchecked Sendable {
             return
         }
         core.send(output.responseFrameParts(id: job.id))
+    }
+
+    // MARK: chats
+
+    /// Opens a chat channel on the running core (§7.11): the next number of the counter the
+    /// relay channels share, and `N\topen\t{"kind":"chat"}`. The MCP switch has no say in it.
+    /// The core serves four at a time and closes a fifth with `chat_limit`, which the receiver
+    /// hears as the channel's end.
+    public func openChat(receiver: any ChatChannelReceiver) -> Result<ChatChannel, ChatOpenFailure> {
+        state.lock()
+        defer { state.unlock() }
+        guard !shuttingDown else { return .failure(.shuttingDown) }
+        guard let core, helloReceived, status.core == .ready else { return .failure(.coreNotReady) }
+        let number = nextChannel
+        nextChannel += 1
+        let entry = ChatEntry(number: number, generation: core.generation, receiver: receiver)
+        chats[number] = entry
+        core.send(.open(channel: number, kind: .chat))
+        logger.info("app:chat:open", "channel=\(number) kind=\(MuxChannelKind.chat.rawValue)")
+        return .success(ChatChannel(server: self, entry: entry))
+    }
+
+    func sendChat(_ message: Data, on chat: ChatEntry) -> ChatSendOutcome {
+        // A body the frame grammar does not allow would end the core as a violation (§7.3).
+        guard ChatChannel.isDataBody(message) else { return .invalid }
+        state.lock()
+        defer { state.unlock() }
+        guard chats[chat.number] === chat, let core, core.generation == chat.generation else { return .closed }
+        logger.debug("app:mux:route", "channel=\(chat.number) type=data bytes=\(message.count) from=chat")
+        core.send(MuxFrame(channel: chat.number, type: "data", body: message))
+        return .sent
+    }
+
+    func closeChat(_ chat: ChatEntry) {
+        // First the receiver's side, so that nothing reaches it as an open channel's message
+        // once this returns; then the table and the core.
+        guard chat.close() else { return }
+        state.lock()
+        if chats[chat.number] === chat {
+            chats[chat.number] = nil
+            closedChats[chat.number] = chat
+            if let core, core.generation == chat.generation {
+                core.send(MuxFrame(channel: chat.number, type: "close"))
+            }
+        }
+        state.unlock()
+        logger.info("app:chat:close", "channel=\(chat.number) by=app")
+    }
+
+    /// Under the lock: moves every open chat to the closed ones and tells the core. The caller
+    /// ends them once the lock is released.
+    private func closeChatsLocked() -> [ChatEntry] {
+        let open = Array(chats.values)
+        for chat in open {
+            closedChats[chat.number] = chat
+            if let core, core.generation == chat.generation {
+                core.send(MuxFrame(channel: chat.number, type: "close"))
+            }
+        }
+        chats.removeAll()
+        return open
+    }
+
+    /// Under the lock: a frame of a chat channel, open or ended on the app's side (§7.3, §7.11).
+    private func route(
+        _ frame: MuxFrame, to chat: ChatEntry, from process: CoreProcess, afterUnlock: inout (() -> Void)?
+    ) -> MuxViolation? {
+        switch frame.type {
+        case "data":
+            guard let body = frame.body else { return .frameInvalid }
+            logger.debug("app:mux:route", "channel=\(chat.number) type=data bytes=\(body.count) to=chat")
+            afterUnlock = { [weak self] in
+                if !chat.deliver(body) { self?.refused(chat, core: process) }
+            }
+        case "close":
+            guard chats[chat.number] === chat else {
+                // It crossed the app's own close.
+                logger.debug("app:mux:route", "channel=\(chat.number) type=close status=dropped")
+                return nil
+            }
+            // The core writes nothing more on a channel it closed, so the number needs no entry.
+            chats[chat.number] = nil
+            let reason = frame.body.flatMap { try? JSONDecoder().decode(JSONObject.self, from: $0) }?["reason"]?
+                .string
+            logger.info("app:chat:close", "channel=\(chat.number) by=core reason=\(logToken(reason))")
+            afterUnlock = { chat.end(.closedByCore(reason: reason)) }
+        default:
+            return .unexpectedFrame
+        }
+        return nil
+    }
+
+    /// A chat's receiver refused a message and has heard that its channel ended: the channel
+    /// alone closes, as a relay's does when its queue is full (§7.7).
+    private func refused(_ chat: ChatEntry, core process: CoreProcess) {
+        state.lock()
+        if chats[chat.number] === chat {
+            chats[chat.number] = nil
+            closedChats[chat.number] = chat
+            if core === process {
+                process.send(MuxFrame(channel: chat.number, type: "close", json: #"{"reason":"slow_consumer"}"#))
+            }
+        }
+        state.unlock()
+        logger.warn("app:chat:close", "channel=\(chat.number) by=app reason=slow_consumer")
     }
 
     // MARK: relays

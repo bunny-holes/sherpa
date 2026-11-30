@@ -47,6 +47,54 @@ func servesThreeConcurrentMCPClientsThroughTheBuiltCore() async throws {
     for relay in relays { #expect(await relay.exitStatus() == 0) }
 }
 
+// The gate invokes this test too. No provider is asked: each answer here comes from the core
+// before any request (contract §7.11).
+@Test(.enabled(if: coreBinary != nil))
+func servesChatChannelsThroughTheBuiltCore() async throws {
+    let binary = try #require(coreBinary)
+    let version = try #require(environment["SHERPA_INTEGRATION_VERSION"])
+    let rig = try Rig()
+    defer { rig.tearDown() }
+    let core = rig.root + "/sherpa-core"
+    try FileManager.default.copyItem(atPath: binary, toPath: core)
+    try #require(
+        runTool("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", Program.core.identifier, core]) == 0)
+    // MCP is off: a chat does not depend on the switch.
+    let host = try await rig.startHost(mcp: false, core: core, version: version)
+    try #require(await host.waitForError("[app:core:hello] status=ready"))
+
+    func open(_ channel: Int) async throws {
+        try host.send("chat open")
+        try #require(await host.waitForError("[testhost:chat:open] channel=\(channel)"))
+    }
+    func answer(to message: String, on channel: Int, _ fields: String) async throws {
+        try host.send("chat send \(channel) \(message)")
+        #expect(await host.waitForError("[testhost:chat:received] channel=\(channel) \(fields)"))
+    }
+
+    try await open(1)
+    try await answer(
+        to: #"{"type":"list_models","provider":"openai-compatible","base_url":"http://127.0.0.1:9/v1"}"#, on: 1,
+        "type=error in_reply_to=list_models code=egress_denied")
+    try await answer(to: #"{"type":"x"}"#, on: 1, "type=error code=invalid_message")
+    try await answer(
+        to: #"{"type":"resume","state":"eyJmb3JtYXQi"}"#, on: 1,
+        "type=error in_reply_to=resume code=chat_state_invalid")
+    try await answer(
+        to: #"{"type":"turn","provider":"anthropic","api_key":"k","model":"m"}"#, on: 1,
+        "type=error in_reply_to=turn code=invalid_message")
+
+    // The core serves four chats and closes a fifth (§7.11). One the app closed leaves its place.
+    for channel in 2...4 { try await open(channel) }
+    try await open(5)
+    #expect(await host.waitForError("[testhost:chat:ended] channel=5 end=closed_by_core reason=chat_limit"))
+    try host.send("chat close 1")
+    try await open(6)
+    try await answer(to: #"{"type":"x"}"#, on: 6, "type=error code=invalid_message")
+    #expect(host.errorLines(containing: "[testhost:chat:ended] channel=6").isEmpty)
+    #expect(host.errorLines(containing: "[app:core:exit]").isEmpty)
+}
+
 private func request(_ relay: Child, id: Int, method: String, fields: String = "") async throws -> [String: Any] {
     let envelope =
         #""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#

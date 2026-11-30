@@ -9,6 +9,73 @@ manner: "Newest entry first; each entry names its device, build, commands, and e
 
 # Sherpa Owner-Operated Live Evidence
 
+## 2026-11-30 — The core wrote a chat state that its `resume` could not carry (bunny-holes/sherpa#67)
+
+Read from the code while the app's side of the chat channel was written, then
+reproduced in the core's unit tests (Bun 1.4.5, vitest 5.1.0 through
+`bun run test`, macOS 27.3 26C5035r). No provider was asked.
+
+- **Defect.** The core wrote a conversation's `state` whenever its `data`
+  body, `{"type":"state","state":"…"}`, was at most 4 MiB
+  (`core/src/chat/session.ts`). The app hands the same value back as
+  `{"type":"resume","state":"…"}`, one byte longer. A state whose body was
+  exactly 4,194,304 bytes could be kept by the app and never resumed: its
+  `resume` would be a `data` over the limit of contract §7.4, which ends the
+  core with `mux.frame_too_large`.
+- **Reproduction.** With the core's `data` limit lowered to the length of a
+  chat's first `state` body, the core wrote that state and sent the request.
+  The new test, which expects `error` `internal`, no state and no request,
+  failed on a `delta`.
+- **Change.** The core measures a state as its `resume` and writes none whose
+  `resume` body would pass the limit. `core/tests/chat-state.test.ts` holds
+  both sides: a state whose `resume` fits to the last byte, and one whose
+  `resume` is a byte over. The app's server sends no chat message that a
+  `data` frame cannot carry (`ChatChannel.isDataBody`), so a `resume` over
+  the limit is refused in the app and does not end the core.
+
+Not measured: a real conversation near 4 MiB. The conversation limit of 2 MiB
+keeps a state near 2.67 MiB (contract §7.11 "대화 상태"), so none was expected
+to reach the defect.
+
+## 2026-11-30 — A test read bash's own descriptor 10 as one the shell inherited (bunny-holes/sherpa#83)
+
+This Mac (macOS 27.3 26C5035r, Xcode 27.2 27B52, Swift 6.4.2; `/bin/sh` is bash
+3.2.57 through `/private/var/select/sh`). Worktree on `main` `198f98c` plus
+the chat key store and the chat channels of the app's server; no Bun, model
+or agent was involved.
+
+- **Failure.** `printedByShellClosesParentDescriptorsByDefault`
+  (`apple/sherpa-app/Tests/SherpaAppServerTests/ServerUnitTests.swift`) failed
+  in 9 of 43 runs of `swift test --skip-build --filter SherpaAppServerTests`.
+  Six of those were among 30 runs that skipped the tests the branch adds, so
+  the branch did not cause it. The gate had passed on `8f3baa0` an hour
+  earlier. Of 12 runs of the whole package 1 failed; its output was cut before
+  the name of the failing test, so that run's cause is not known.
+- **Cause.** The test opens a pipe without `FD_CLOEXEC` and has the spawned
+  shell try `: >&N 2>/dev/null` for the number N of the pipe's write end. To
+  undo a redirection bash keeps the descriptor it replaces at the lowest free
+  number from 10 on, so for N = 10 the redirection copies bash's own saved
+  standard output and succeeds. With only 0, 1 and 2 open,
+  `/bin/sh -c 'printf %s $(if : >&N 2>/dev/null; then echo leaked; else echo closed; fi)'`
+  printed `closed` for N = 3 to 9, 11 to 25, 30, 40, 63, 64, 100, 200, 255,
+  256 and 300, and `leaked` for N = 10. The pipe gets the lowest free numbers
+  of the test process, and those depend on what the tests beside it hold.
+- **Change.** The test asks with a file test, `[ -e /dev/fd/N ]`, which makes
+  no redirection. In `/bin/sh` and `/bin/bash` that answered closed for N = 3,
+  4, 9, 10, 11, 12 and 255 with nothing inherited, open for 10 and 12 when the
+  shell had inherited them, and open for 1. `/bin/zsh` answered open for
+  N = 10 with nothing inherited, so it holds a descriptor of its own there;
+  the test asks `/bin/sh` only. The new
+  `asksWhetherADescriptorIsOpenWithoutMeetingOneOfTheShell` asks at 3, 4, 9,
+  10, 11 and 255, and expects `open` for standard output.
+- **After.** 0 of 40 runs of the same filter failed. With the old redirection
+  put back into the new test, its case N = 10 failed and the other five
+  passed. With `POSIX_SPAWN_CLOEXEC_DEFAULT` taken out of the helper,
+  `printedByShellClosesParentDescriptorsByDefault` failed.
+
+Not measured: a `/bin/sh` that is not bash, and the cause of the one failed
+run of the whole package.
+
 ## 2026-11-30 — A Debug build of `198f98c` on its own socket: start, MCP through the bundled relay, a killed core, a second launch, two ways to quit, and a menu bar item this Mac does not show (bunny-holes/sherpa#29)
 
 This Mac (macOS 27.3 26C5035r, Xcode 27.2 27B52, Swift 6.4.2, Bun 1.4.5;

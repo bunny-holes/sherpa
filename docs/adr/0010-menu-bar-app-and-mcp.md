@@ -29,6 +29,12 @@ manner: "결정 본문은 고치지 않고 바뀐 사실은 정정으로 덧붙�
 > 사람이 고른 제공자의 출처로 나가는 HTTPS 만 허용하고, 다른 나가는 연결과 듣는 소켓은 그대로 금지한다. 앱과의
 > 연결이 표준 입출력 파이프뿐인 것과 MCP 서버 구조는 그대로다. 채팅은 아직 구현 전이므로 지금의 코어는 소켓을
 > 열지 않는다.
+>
+> **정정 (2026-11-30, Dock).** 결정 1 의 "Dock 아이콘 없음" 을 소유자가 고쳤다. 채팅 창이나 상태 창이 열린 동안에는
+> 앱이 Dock 과 Cmd-Tab 에 보이고, 창을 모두 닫으면 다시 메뉴 막대 앱이다. [소유자, 2026-11-30] 메뉴 막대가 찬 Mac 에서는
+> 앱의 항목이 가려져, 창으로 돌아오는 길이 앱을 다시 여는 것뿐이었기 때문이다. [실측:
+> [live-evidence](../testing/live-evidence.md) 2026-11-30] 구현은 앱 채팅 화면(bunny-holes/sherpa#67)과 함께 들어가고
+> 아직 없다. 지금의 앱은 Dock 에 보이지 않는다.
 
 상태: 채택(소유자 결정, 2026-11-21). 구현 전이다. ADR-0009 의 "헬퍼 번들" 과 헬퍼가 권한 책임을 놓고
 다시 뜨는 방식(`PrivacyResponsibility`)을 이 결정이 대체한다. 번들 식별자 `dev.xiyo.sherpa`, Developer ID
@@ -47,7 +53,8 @@ manner: "결정 본문은 고치지 않고 바뀐 사실은 정정으로 덧붙�
 
 1. **앱:** `Sherpa.app`, SwiftUI `MenuBarExtra`(Dock 아이콘 없음). 번들 식별자 `dev.xiyo.sherpa`, Developer ID,
    hardened runtime. 앱이 macOS 권한의 주체이고, 기존 Swift 코드(EventKit·Mail 자동화·비공개 ReminderKit)를
-   앱 안에서 부른다. 권한 상태와 요청, 최근 작업을 메뉴로 보여 준다.
+   앱 안에서 부른다. 권한 상태와 요청, 최근 작업을 메뉴로 보여 준다. (정정 2026-11-30: 창이 열린 동안에는 Dock 과
+   Cmd-Tab 에 보인다. 맨 위 정정을 보라.)
 2. **MCP 서버:** 공식 TypeScript SDK v2(`@modelcontextprotocol/server`, Tier 1)로 Bun 코어 안에 둔다. 앱이
    오래 떠 있는 Bun 프로세스 하나를 띄우고, 연결마다 MCP 세션 하나를 `serveStdio(factory, { transport })` 로
    돌린다. Bun 은 소켓을 열지 않고 앱과의 표준 입출력 파이프만 읽는다.
