@@ -28,8 +28,8 @@ Reminders, Mail, iMessage, 로컬 KakaoTalk 데이터베이스를 읽고, 변경
    빌드해 내보낸 뒤(`docs/contracts/app-connection-v1.md` §2 "번들 빌드") 그곳으로
    옮깁니다.
 2. Sherpa.app을 열고 메뉴 막대 메뉴의 **MCP Server**를 켭니다. **Show Sherpa
-   Status…**가 여는 창 맨 위의 스위치로도 켤 수 있습니다. 첫 실행에는 꺼져 있고,
-   꺼져 있는 동안 앱은 모든 에이전트를 돌려보냅니다.
+   Status…**가 여는 창의 **MCP server** 타일에 있는 스위치로도 켤 수 있습니다. 첫
+   실행에는 꺼져 있고, 꺼져 있는 동안 앱은 모든 에이전트를 돌려보냅니다.
 
 그다음 플러그인을 추가합니다. GitHub 계정에 비공개 `bunny-holes/plug-hole` 저장소의 접근
 권한이 필요합니다.
@@ -53,7 +53,7 @@ Sherpa.app은 MCP 2026-07-28 판만 씁니다. Claude Code는 기본으로 이 �
 
 `plug-hole`은 이 저장소의 `plugins/sherpa/`에서 플러그인을 받습니다. 새 세션이
 스킬을 불러오고 서버를 띄웁니다. 열린 세션은 이미 실은 판을 계속 씁니다. 플러그인을
-설치했다면 상태 창 MCP 줄의 **?** 단추 뒤에 있는 `claude mcp add`나 `codex mcp add`
+설치했다면 상태 창 MCP 타일의 **?** 단추 뒤에 있는 `claude mcp add`나 `codex mcp add`
 명령은 필요 없습니다. 그 명령은 플러그인 없이 같은 중계를 등록합니다.
 
 ## 선행 조건

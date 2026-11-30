@@ -4,36 +4,6 @@ import SherpaAppChat
 import SherpaAppConnection
 import SherpaAppServer
 
-/// Secrets in memory: the test host reads and writes no keychain.
-final class MemorySecretStore: SecretStore, @unchecked Sendable {
-    private let lock = NSLock()
-    private var items: [SecretName: Data] = [:]
-
-    func read(_ name: SecretName) throws(SecretStoreError) -> Data? {
-        lock.withLock { items[name] }
-    }
-
-    func add(_ value: Data, as name: SecretName) throws(SecretStoreError) -> Bool {
-        lock.withLock {
-            guard items[name] == nil else { return false }
-            items[name] = value
-            return true
-        }
-    }
-
-    func write(_ value: Data, as name: SecretName) throws(SecretStoreError) {
-        lock.withLock { items[name] = value }
-    }
-
-    func delete(_ name: SecretName) throws(SecretStoreError) {
-        lock.withLock { items[name] = nil }
-    }
-
-    func accounts(of service: String) throws(SecretStoreError) -> [String] {
-        lock.withLock { items.keys.filter { $0.service == service }.map(\.account) }
-    }
-}
-
 /// The app's chat sessions, as a test drives them through the host's control lines (contract
 /// §13.3). `session new <base URL> <model>` starts a chat with an OpenAI-compatible server and no key,
 /// and `session reopen N` reads the file of chat N and starts a session from it. `session send N <text>`,

@@ -17,6 +17,6 @@
   <key>NSRemindersFullAccessUsageDescription</key>
   <string>Sherpa reads and manages Reminders only after explicit authorization.</string>
   <key>NSAppleEventsUsageDescription</key>
-  <string>Sherpa accesses Mail only for the exact read or send operation you explicitly request.</string>
+  <string>Sherpa controls Mail and Messages only for the exact read or send operation you explicitly request.</string>
 </dict>
 </plist>

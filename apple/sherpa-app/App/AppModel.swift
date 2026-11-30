@@ -1,12 +1,14 @@
 import AppKit
 import Foundation
 import Observation
+import SherpaAppChat
 import SherpaAppConnection
 import SherpaAppPlanner
 import SherpaAppServer
 
 /// The app's state for the menu and the status window, and the composition root that binds
-/// the server's ports: the planner to the in-process EventKit code, confirmations to windows.
+/// the server's ports: the planner to the in-process EventKit code, confirmations to windows,
+/// and the chat's channels to the chat desk.
 @MainActor
 @Observable
 final class AppModel {
@@ -19,6 +21,10 @@ final class AppModel {
     private(set) var mcpEnabled: Bool
     private(set) var setupFailure: String?
     let permissions = PermissionCenter()
+    /// The chat window's state, over the desk that holds the open chat (ADR-0012 구현 단계 5).
+    let chat: ChatScreenModel
+    @ObservationIgnored private let chatChannels: ChatChannelSource
+    @ObservationIgnored private var pruneTimer: Timer?
     @ObservationIgnored private var server: AppServer?
     @ObservationIgnored private let confirmationWindows = ConfirmationWindows()
     @ObservationIgnored private var refreshTimer: Timer?
@@ -27,8 +33,11 @@ final class AppModel {
     private init() {
         let bootstrap = AppBootstrap.shared!
         version = bootstrap.version
+        let channels = ChatChannelSource()
+        chatChannels = channels
+        chat = ChatScreenModel(desk: ChatScreenModel.makeDesk(channels: channels, log: AppBootstrap.logger))
         status = ServerStatus(version: bootstrap.version)
-        mcpEnabled = MCPSetting.isEnabled(in: .standard)
+        mcpEnabled = MCPSetting.isEnabled(in: AppSettings.defaults)
         status.mcpEnabled = mcpEnabled
         setupFailure = bootstrap.setupFailure
         if let failure = bootstrap.setupFailure {
@@ -43,6 +52,11 @@ final class AppModel {
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.permissions.refresh() }
         }
+        // The saved chats can be read without a core. They are cleared of what has passed its
+        // retention period now, and once a day while the app runs (ADR-0012 "보관 기한").
+        let desk = chat.desk
+        desk.start()
+        pruneTimer = Timer.scheduledTimer(withTimeInterval: 24 * 60 * 60, repeats: true) { _ in desk.prune() }
         guard let configuration = bootstrap.configuration, let lock = bootstrap.lock else { return }
         let server = AppServer(
             configuration: configuration, lock: lock, mcpEnabled: mcpEnabled,
@@ -55,6 +69,7 @@ final class AppModel {
             }
         )
         self.server = server
+        chatChannels.set(server)
         DispatchQueue.global().async { server.start() }
     }
 
@@ -62,7 +77,7 @@ final class AppModel {
     func setMCPEnabled(_ enabled: Bool) {
         guard enabled != mcpEnabled else { return }
         mcpEnabled = enabled
-        MCPSetting.set(enabled, in: .standard)
+        MCPSetting.set(enabled, in: AppSettings.defaults)
         guard let server else { return }
         switchQueue.async { server.setMCPEnabled(enabled) }
     }
@@ -79,12 +94,14 @@ final class AppModel {
     /// §7.10 on quit. Calls `done` on the main thread when the core and sockets are closed.
     func shutdown(done: @escaping @MainActor () -> Void) {
         refreshTimer?.invalidate()
-        guard let server else {
-            done()
-            return
-        }
+        pruneTimer?.invalidate()
+        let desk = chat.desk
+        let server = server
         DispatchQueue.global().async {
-            server.shutdown()
+            // The open chat first: its channel closes and what it kept is written while the
+            // server still carries the close to the core.
+            desk.shutdown()
+            server?.shutdown()
             // Not DispatchQueue.main: applicationShouldTerminate answers .terminateLater, and
             // AppKit then waits in a nested run loop. Started from a main-queue block (the
             // SIGTERM source), that loop cannot drain the main queue, so the app waited forever

@@ -1,6 +1,6 @@
 {
   "name": "sherpa",
-  "version": "0.9.2+codex.20261122052321",
+  "version": "0.9.3+codex.20261130185334",
   "description": "Agent workflows for the MCP server of Sherpa.app: Apple Calendar, Reminders, Mail, iMessage and local KakaoTalk on macOS.",
   "author": {
     "name": "XIYO",

@@ -33,8 +33,15 @@ manner: "결정 본문은 고치지 않고 바뀐 사실은 정정으로 덧붙�
 > **정정 (2026-11-30, Dock).** 결정 1 의 "Dock 아이콘 없음" 을 소유자가 고쳤다. 채팅 창이나 상태 창이 열린 동안에는
 > 앱이 Dock 과 Cmd-Tab 에 보이고, 창을 모두 닫으면 다시 메뉴 막대 앱이다. [소유자, 2026-11-30] 메뉴 막대가 찬 Mac 에서는
 > 앱의 항목이 가려져, 창으로 돌아오는 길이 앱을 다시 여는 것뿐이었기 때문이다. [실측:
-> [live-evidence](../testing/live-evidence.md) 2026-11-30] 구현은 앱 채팅 화면(bunny-holes/sherpa#67)과 함께 들어가고
-> 아직 없다. 지금의 앱은 Dock 에 보이지 않는다.
+> [live-evidence](../testing/live-evidence.md) 2026-11-30] 구현은 앱 채팅 화면(bunny-holes/sherpa#67)과 함께 들어간다.
+> (정정 2026-12-01: 들어갔다. 아래 정정을 보라. 처음에는 "아직 없다. 지금의 앱은 Dock 에 보이지 않는다" 로 적었다.)
+>
+> **정정 (2026-12-01, Dock).** 위 정정의 구현이 채팅 창과 함께 들어갔다(bunny-holes/sherpa#67). 앱은 상태 창이나 채팅
+> 창이 처음 뜰 때 활성화 정책을 `.regular` 로, 그 창이 모두 닫힐 때 `.accessory` 로 바꾼다. 확인 창은 세지 않는다.
+> `Info.plist` 의 `LSUIElement` 는 그대로다. 규칙은 [앱 연결 계약](../contracts/app-connection-v1.md) §2 "첫 화면" 에
+> 있다. DEBUG 빌드에서 창이 열린 동안 `lsappinfo` 가 앱의 종류를 `Foreground` 로, 마지막 창이 닫힌 뒤 `UIElement` 로
+> 답했다. [실측: [live-evidence](../testing/live-evidence.md) 2026-12-01] Dock 의 아이콘과 Cmd-Tab 을 눈으로 보는 것은
+> 소유자 실기에 남는다(계약 §13.4).
 
 상태: 채택(소유자 결정, 2026-11-21). 구현 전이다. ADR-0009 의 "헬퍼 번들" 과 헬퍼가 권한 책임을 놓고
 다시 뜨는 방식(`PrivacyResponsibility`)을 이 결정이 대체한다. 번들 식별자 `dev.xiyo.sherpa`, Developer ID

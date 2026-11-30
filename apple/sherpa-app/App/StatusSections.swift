@@ -1,53 +1,126 @@
 import AppKit
+import SherpaAppChat
 import SherpaAppServer
 import SwiftUI
 
 // Parts of the status window that take plain values, not the app model.
 
-/// The MCP row of the status window (contract §2 "MCP 켜기와 연결 안내"): the switch and a short
-/// state. How to connect an agent sits behind the row's help button, shown while MCP is on; the
-/// window itself carries no instructions (owner decision, 2026-11-22).
-struct MCPSwitchSection: View {
-    @Binding var enabled: Bool
-    let sessions: Int
-    let relayPath: String
+/// One of the two things the first screen offers side by side: connect an AI, and turn MCP on
+/// (ADR-0012 결정 6, contract §2 "첫 화면"). A tile says its state in a line and holds one control.
+/// How it works is behind its help button; the window itself carries no instructions (owner
+/// decision, 2026-11-22).
+struct Tile<Guide: View, Control: View>: View {
+    let title: String
+    let state: String
+    let isOn: Bool
+    /// What the help button opens, as its tooltip. Nil for a tile that has no help now.
+    let guideHint: String?
+    @ViewBuilder let guide: () -> Guide
+    @ViewBuilder let control: () -> Control
     @State private var showsGuide = false
 
     var body: some View {
         GroupBox {
-            HStack(alignment: .center, spacing: 10) {
-                Circle()
-                    .fill(enabled ? Color.green : Color.secondary.opacity(0.5))
-                    .frame(width: 9, height: 9)
-                Text("MCP server").font(.headline)
-                Text(enabled ? "On · \(sessions) connected" : "Off").foregroundStyle(.secondary)
-                Spacer(minLength: 12)
-                if enabled {
-                    HelpLink { showsGuide = true }
-                        .help("How to connect an agent")
-                        .popover(isPresented: $showsGuide, arrowEdge: .bottom) {
-                            AgentGuide(relayPath: relayPath)
-                        }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .center, spacing: 8) {
+                    Circle()
+                        .fill(isOn ? Color.green : Color.secondary.opacity(0.5))
+                        .frame(width: 9, height: 9)
+                    Text(title).font(.headline)
+                    Spacer(minLength: 8)
+                    if let guideHint {
+                        HelpLink { showsGuide = true }
+                            .help(guideHint)
+                            .popover(isPresented: $showsGuide, arrowEdge: .bottom) { guide() }
+                    }
                 }
-                Toggle("MCP server", isOn: $enabled)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
+                // As tall as the help button, so the two tiles' lines stay level without it.
+                .frame(minHeight: 24)
+                Text(state)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                control()
             }
             .padding(6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .onChange(of: guideHint) { _, hint in
+            if hint == nil { showsGuide = false }
+        }
+    }
+}
+
+/// The chat tile: whether an AI is connected, and the way into the chat window. In a build that
+/// cannot keep a key the chat is unavailable, and the tile says so (ADR-0012 "프로필이 없을 때").
+struct ChatTile: View {
+    let shot: ChatDeskSnapshot
+    /// Opens the chat window, with its settings when the person has an AI to connect first.
+    let open: (_ settings: Bool) -> Void
+
+    var body: some View {
+        Tile(
+            title: "AI chat", state: state, isOn: shot.isConnected,
+            guideHint: "What connecting an AI means, what is sent and what is kept"
+        ) {
+            ChatGuide(shot: shot)
+        } control: {
+            switch shot.availability {
+            case .checking, .unavailable:
+                Button("Connect an AI…") {}.disabled(true)
+            case .keychain:
+                Button("Open Chat") { open(false) }
+            case .ready:
+                if shot.isConnected {
+                    Button("Open Chat") { open(false) }
+                } else {
+                    Button("Connect an AI…") { open(true) }
+                }
+            }
+        }
+    }
+
+    private var state: String {
+        switch shot.availability {
+        case .checking: return "Checking the keychain…"
+        case .unavailable: return "Not available in this build"
+        case let .keychain(error): return error.sentence
+        case .ready: break
+        }
+        guard let address = shot.address else { return "No AI connected" }
+        guard shot.isConnected else { return "\(address.destination) · no API key" }
+        return "\(address.destination) · \(shot.model?.id ?? "no model chosen")"
+    }
+}
+
+/// The MCP tile (contract §2 "MCP 켜기와 연결 안내"): the switch and a short state. How to connect
+/// an agent sits behind the tile's help button, shown while MCP is on.
+struct MCPTile: View {
+    @Binding var enabled: Bool
+    let sessions: Int
+    let relayPath: String
+
+    var body: some View {
+        Tile(
+            title: "MCP server", state: enabled ? "On · \(sessions) connected" : "Off",
+            isOn: enabled, guideHint: enabled ? "How to connect an agent" : nil
+        ) {
+            AgentGuide(relayPath: relayPath)
+        } control: {
+            Toggle("MCP server", isOn: $enabled)
+                .toggleStyle(.switch)
+                .labelsHidden()
         }
         .help(
             enabled
                 ? "Agents that start Sherpa connect to it. Turning MCP off closes every connected session."
                 : "Agents that start Sherpa are turned away until you turn MCP on."
         )
-        .onChange(of: enabled) { _, isOn in
-            if !isOn { showsGuide = false }
-        }
     }
 }
 
 /// How to register this app's relay with each agent Sherpa was measured with, and the relay
-/// itself: the MCP row's help popover. Every command and the path wrap rather than being cut,
+/// itself: the MCP tile's help popover. Every command and the path wrap rather than being cut,
 /// and each has its own Copy.
 struct AgentGuide: View {
     static let width: CGFloat = 520

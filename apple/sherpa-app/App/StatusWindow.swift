@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// The status window: the app's state, the MCP switch, and the permissions. How to connect an
-/// agent opens from the MCP row's help button (contract §2 "MCP 켜기와 연결 안내").
+/// The app's first screen: its state, the two things it offers side by side (connect an AI, turn
+/// MCP on) and the permissions. How each works opens from its tile's help button (contract §2
+/// "첫 화면", ADR-0012 결정 6).
 @MainActor
 final class StatusWindowController {
     static let shared = StatusWindowController()
@@ -13,6 +14,7 @@ final class StatusWindowController {
         self.window = window
         AppModel.shared.permissions.refresh()
         window.center()
+        WindowPresence.shared.shown(window)
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
@@ -39,7 +41,7 @@ final class StatusWindowController {
 }
 
 struct StatusView: View {
-    static let width: CGFloat = 500
+    static let width: CGFloat = 560
     let model: AppModel
 
     var body: some View {
@@ -62,11 +64,17 @@ struct StatusView: View {
                 }
             }
 
-            MCPSwitchSection(
-                enabled: Binding(get: { model.mcpEnabled }, set: { model.setMCPEnabled($0) }),
-                sessions: model.status.sessions,
-                relayPath: model.relayPath
-            )
+            HStack(alignment: .top, spacing: 12) {
+                ChatTile(shot: model.chat.shot) { settings in
+                    ChatWindowController.shared.show(settings: settings)
+                }
+                MCPTile(
+                    enabled: Binding(get: { model.mcpEnabled }, set: { model.setMCPEnabled($0) }),
+                    sessions: model.status.sessions,
+                    relayPath: model.relayPath
+                )
+            }
+            .fixedSize(horizontal: false, vertical: true)
 
             GroupBox("Permissions") {
                 VStack(alignment: .leading, spacing: 8) {
@@ -77,7 +85,7 @@ struct StatusView: View {
                             Text(kind.title)
                             Spacer()
                             Text(state.label).foregroundStyle(.secondary)
-                            Button(kind == .fullDiskAccess || state == .denied ? "Open Settings" : "Request") {
+                            Button(model.permissions.opensSettings(kind) ? "Open Settings" : "Request") {
                                 model.permissions.request(kind)
                             }
                             .disabled(state == .granted)

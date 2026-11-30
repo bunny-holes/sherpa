@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The SwiftUI app: a menu bar item and no Dock icon (`LSUIElement`).
+/// The SwiftUI app: a menu bar item, and a Dock icon only while one of its windows is open
+/// (`LSUIElement`, `WindowPresence`).
 struct SherpaMenuApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
@@ -33,6 +34,7 @@ struct MenuContent: View {
                 .disabled(state == .granted)
         }
         Divider()
+        Button("Open Chat") { ChatWindowController.shared.show() }
         Button("Show Sherpa Status…") { StatusWindowController.shared.show() }
         Button("Quit Sherpa") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
@@ -62,15 +64,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // window's note), and an LSUIElement app has no other way in. So does every launch with
         // MCP off, the first one included: agents are turned away until the person turns it on
         // there, and an app upgraded from before the switch starts with it off (contract §2).
-        let defaults = UserDefaults.standard
+        let defaults = AppSettings.defaults
         if !defaults.bool(forKey: Self.statusWindowShownKey) || !AppModel.shared.mcpEnabled {
             defaults.set(true, forKey: Self.statusWindowShownKey)
             StatusWindowController.shared.show()
         }
     }
 
-    /// Opening the app again while it runs (Finder, `open`) shows the window.
+    /// Opening the app again while it runs (Finder, `open`, its Dock icon). With a window open
+    /// AppKit brings the app's windows forward; with none the first screen is shown.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if WindowPresence.shared.hasOpenWindows { return true }
         StatusWindowController.shared.show()
         return false
     }

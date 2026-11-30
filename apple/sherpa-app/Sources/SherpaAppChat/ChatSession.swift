@@ -154,6 +154,25 @@ public struct ChatSnapshot: Equatable, Sendable {
     /// How many times this session has written the chat's record. The list of the saved chats is
     /// worth reading again when it grows.
     public var writes: Int
+
+    /// The last `done`, when the conversation ends with its turn. After a turn that failed or was
+    /// cut off there is none: the tokens of the turn before are not this one's.
+    public var closingDone: ChatDone? {
+        switch transcript.items.last {
+        case .ending(.failed), .ending(.interrupted): nil
+        default: lastDone
+        }
+    }
+
+    /// Whether the conversation's last mark already says the notice. A turn that failed after a
+    /// state kept its text leaves both, and the screen says it once: in the conversation, where a
+    /// saved chat shows it again.
+    public var noticeIsInTranscript: Bool {
+        guard case let .failed(failure)? = notice,
+            case let .ending(.failed(code, status))? = transcript.items.last
+        else { return false }
+        return failure.code == code && failure.status == status
+    }
 }
 
 /// One chat of the person, from its first text or from a saved chat, over as many channels as it
