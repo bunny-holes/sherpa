@@ -9,6 +9,108 @@ manner: "Newest entry first; each entry names its device, build, commands, and e
 
 # Sherpa Owner-Operated Live Evidence
 
+## 2026-11-30 — A Debug build of `198f98c` on its own socket: start, MCP through the bundled relay, a killed core, a second launch, two ways to quit, and a menu bar item this Mac does not show (bunny-holes/sherpa#29)
+
+This Mac (macOS 27.3 26C5035r, Xcode 27.2 27B52, Swift 6.4.2, Bun 1.4.5;
+built-in 14-inch display, 1512 x 982 pt). `main` at `198f98c`, exported to a
+scratch folder and built there with `xcodebuild build -scheme Sherpa
+-configuration Debug` into clean derived data: CLI 0.8.6, Mux 3, Developer ID
+signature with the hardened runtime. The installed `/Applications/Sherpa.app`
+was not running and was not touched. Each run started the build with
+`open -n -g -a <app> --env LOG_LEVEL=info --env SHERPA_APP_SOCKET=<socket>
+--args -mcpEnabled YES -statusWindowShown YES`, the socket in a fresh
+temporary folder, so neither the real socket nor the app's defaults were
+used, with `/usr/bin/log stream --level info` on subsystem `dev.xiyo.sherpa`.
+A scratch client spoke MCP 2026-07-28 to the bundled `sherpa-relay`.
+
+- **Start.** The socket existed about 1.4 s after `open`; the run folder was
+  0700, the socket and the lock 0600. The core passed its signature check in
+  4 ms and said `hello` 57 ms after it started; discovery found 24
+  descriptors.
+- **MCP through the relay.** `server/discover` answered `sherpa` 0.8.6 with
+  `supportedVersions` `["2026-07-28"]`, `tools/list` 35 tools, and
+  `tools/call reminder_authorization_status` `succeeded` with
+  `authorization: full_access` in 30 ms. A line that is not JSON got -32700
+  and the session went on. The relay ended 0 on end of input.
+- **Killed core.** After `kill -KILL` the app logged `[app:core:exit]
+  signal=9` and `[app:core:restart] status=scheduled delay_ms=0`; the next
+  core was ready 68 ms later, and a new relay session worked as the first
+  had.
+- **Second launch.** It logged `[app:lock:acquire]
+  status=held_by_another_process` and ended; the first instance showed the
+  status window (500 x 374 pt). Read through the accessibility API it said
+  `Sherpa 0.8.6`, `Ready`, `On · 1 connected`, and `Allowed` for all five
+  permissions.
+- **Quit.** `kill -TERM` ended the app in 0.12 s. Pressing the application
+  menu's `Quit Sherpa` (`terminate:`) through the accessibility API ended it
+  in 0.15 s with one relay attached: `[app:server:shutdown] status=start`,
+  the core's `session-close by=shutdown`, `[app:core:exit] exit=0`,
+  `status=done` within 3 ms; the relay ended 75 with `app_closed_session`,
+  the socket file was gone and no process was left.
+- **Quit with no server.** Reading `AppModel.shutdown` suggested that an app
+  whose server never started could stall in `applicationShouldTerminate`. It
+  did not. With `SHERPA_APP_SOCKET=/dev/null/x/app.sock` the app logged
+  `[app:lock:acquire] status=failed step=directory errno=20`, kept running
+  without a listener, and ended in 0.11 s on `kill -TERM` and in 0.18 s on
+  the menu item.
+- **Menu bar item.** A copy of the build with one added log line listed the
+  app's windows: an `NSStatusBarWindow` at (860, 949), 42 x 33 pt, on the
+  screen with `occlusionState` not visible, and four more off screen. The
+  notch leaves 663.5 pt to its right (x 848.5 to 1512). `MenuBarAgent`
+  showed its "Show Hidden Menu Bar Items" button at x 885, before the app
+  started as well as while it ran; the leftmost visible item of another app
+  was at x 917. An accessibility hit test along the bar found no Sherpa
+  item, and the app had no `AXExtrasMenuBar`, which eleven other menu bar
+  apps had. The menu bar preferences held
+  `status:dev.xiyo.sherpa::Item-0 = 700`, more than the 663.5 pt there is.
+  So the app creates its item and this Mac's full menu bar keeps it among
+  the hidden ones. That is read from window lists and the accessibility
+  API, not seen: no screenshot was taken and the hidden items were not
+  opened.
+
+Not measured: the exported app's icon on a Mac with room in the menu bar,
+the `Quit Sherpa` button inside the status menu, a confirmation window, the
+MCP switch, a permission prompt, a real agent against this build, the Mail,
+iMessage and KakaoTalk tools, and memory over a long run.
+
+## 2026-11-30 — The data protection keychain without a provisioning profile: writes are refused, a query says "not found" (bunny-holes/sherpa#65)
+
+This Mac (macOS 27.3 26C5035r, Xcode 27.2 27B52, Swift 6.4.2). A scratch
+Swift program outside the repository called the keychain for one generic
+password item with `kSecUseDataProtectionKeychain`, under a service name
+made from a fresh UUID. It ran twice: as `swiftc -O` linked it (ad-hoc,
+linker-signed), and signed again with the Developer ID Application
+certificate of team `FN2KZ2J47B`, `--options runtime`, identifier
+`dev.xiyo.sherpa.keychain-probe`, no entitlements and no embedded profile,
+which is how `Sherpa.app` is signed today.
+
+| Call on an item that does not exist | Ad-hoc | Developer ID, hardened |
+| --- | ---: | ---: |
+| `SecItemCopyMatching`, one item, return data | -25300 | -25300 |
+| `SecItemCopyMatching`, every item of the service, return attributes | -25300 | -25300 |
+| `SecItemUpdate` | -34018 | -34018 |
+| `SecItemDelete` | -34018 | -34018 |
+| `SecItemAdd`, `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` | -34018 | -34018 |
+
+-25300 is `errSecItemNotFound` and -34018 is `errSecMissingEntitlement`.
+Nothing was added, so nothing was left in the keychain.
+
+The test runner of `apple/sherpa-app` is such a build too. In
+`swift test --filter SherpaAppChatTests` (17 tests passed)
+`KeychainSecretStore` answered `unavailable` to a read, after its delete of
+the item no one writes (`sherpa.chat.availability`, `probe`) was refused.
+
+This replaces the unmeasured sentence of ADR-0012 that a build without the
+profile is refused with -34018. The calls that change the keychain are; a
+query is not. Code that took a query's -25300 as "the history key is gone"
+would delete the saved chats in every build without the profile.
+
+Not measured: a build that carries the provisioning profile of App ID
+`dev.xiyo.sherpa`. Whether the delete of a missing item answers -25300
+there, and whether only `Sherpa.app` reads its items, waits for the owner's
+profile. `Sherpa.app` itself did not run for this entry; the probe stood in
+for its signature.
+
 ## 2026-11-23 — The chat core after its first and long turns (bunny-holes/sherpa#66)
 
 This Mac (macOS 27.3 26C5035r, Bun 1.4.5, Xcode 27.2 27B52, Swift 6.4.2).

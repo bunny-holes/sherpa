@@ -95,7 +95,7 @@ revision 2026-07-28 only (ADR-0011, owner decision 2026-11-22): it answers a
 request's `_meta` envelope, since the revision has no protocol session. Both sides are
 built: the core's `sherpa app serve` (`core/src/app/`, `core/src/mcp/`) and the
 app and relay in `apple/sherpa-app`. The Swift package there holds the
-connection, server, planner and relay libraries and the test programs;
+connection, server, planner, chat and relay libraries and the test programs;
 `apple/sherpa-app/Sherpa.xcodeproj` builds `Sherpa.app` from them, embeds its
 `sherpa-relay` target and the core built in `core/`, and exports it with
 Developer ID (contract §2 "번들 빌드"). Agents reach the core only while the
@@ -148,8 +148,13 @@ with the same app-window confirmation for deletes and sends, and the core sends
 the tool results the model reads to that provider too. Outbound HTTPS to that provider's origin stays the only connection the
 core opens; every other outbound connection and every listening socket stays
 forbidden. The API key reaches the core only inside the message that needs it
-(a model list or a turn) on the pipe; the app is to keep it in its data
-protection keychain (bunny-holes/sherpa#65). The owner decided on 2026-11-22
+(a model list or a turn) on the pipe. The app keeps it in its data protection
+keychain through `SherpaAppChat` (`KeychainSecretStore`, `APIKeyStore`), which
+no screen uses yet (bunny-holes/sherpa#67). A build without the provisioning
+profile of the App ID cannot use that keychain: its writes fail with
+`errSecMissingEntitlement` while a query still answers "not found", so the
+store proves the keychain usable before it reports a secret missing
+(bunny-holes/sherpa#65). The owner decided on 2026-11-22
 that the app stores chat history, within the exception to the content-archive
 rule below.
 
