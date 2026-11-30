@@ -151,6 +151,9 @@ public struct ChatSnapshot: Equatable, Sendable {
     public var saveFailure: ChatHistoryFailure?
     /// A text the chat did not take, for the field it was typed in. `takeReturnedText` clears it.
     public var returnedText: String?
+    /// How many times this session has written the chat's record. The list of the saved chats is
+    /// worth reading again when it grows.
+    public var writes: Int
 }
 
 /// One chat of the person, from its first text or from a saved chat, over as many channels as it
@@ -200,6 +203,7 @@ public final class ChatSession: @unchecked Sendable {
     /// What is kept differs from the file.
     private var unsaved = false
     private var saveFailure: ChatHistoryFailure?
+    private var writes = 0
     /// Another session continues the chat, or the chat was deleted: this one writes no more.
     private var orphaned = false
 
@@ -281,7 +285,7 @@ public final class ChatSession: @unchecked Sendable {
             isConnected: line != nil && !resuming && (link?.carries == true || state == nil),
             canResend: canResend && turn == nil && stop == nil && !closed,
             stop: closed ? .closed : stop, notice: notice, lastDone: lastDone, models: models,
-            saveFailure: saveFailure, returnedText: returnedText)
+            saveFailure: saveFailure, returnedText: returnedText, writes: writes)
     }
 
     /// Sets who is told that the snapshot changed. It is called on whichever thread made the
@@ -737,6 +741,7 @@ public final class ChatSession: @unchecked Sendable {
         if written {
             unsaved = false
             saveFailure = nil
+            writes += 1
         } else if let failure {
             saveFailure = failure
         } else {
