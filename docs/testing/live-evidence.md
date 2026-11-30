@@ -9,6 +9,146 @@ manner: "Newest entry first; each entry names its device, build, commands, and e
 
 # Sherpa Owner-Operated Live Evidence
 
+## 2026-12-01 — The chat window of a DEBUG build with a scripted fake core, driven without bringing it forward: what it showed, eight defects of the screen, and what such a run cannot reach (bunny-holes/sherpa#67)
+
+This Mac (macOS 27.3 26C5035r, Xcode 27.2 27B52, Swift 6.4.2, Bun 1.4.5). The
+working tree of this change on `9dc848c`, built with `xcodebuild build -scheme
+Sherpa -configuration Debug` into scratch derived data and rebuilt after each
+fix: CLI 0.8.6, Mux 3. Twelve runs between 02:51 and 03:26 KST, each started
+with `open -n -g -a <app> --env LOG_LEVEL=debug --env
+SHERPA_APP_SOCKET=<socket> --env SHERPA_TEST_CORE_BIN=<fake core> --env
+SHERPA_CORE_REQUIREMENT='identifier "dev.xiyo.sherpa.core"' --env
+SHERPA_TEST_STATE_FOLDER=<folder> --env TMPDIR=<folder>`. The first run had no
+arguments, the second `--args -chatProvider openai-compatible -chatBaseURL
+https://models.example/v1`, and the others also `-chatModels
+'{"openai-compatible" = "sherpa-large";}'`. The fake core was the package's
+`sherpa-fake-core`, signed ad hoc under that identifier, and it answered chats
+from `fake-core.json` in that `TMPDIR` (contract §13.2). No provider was
+asked, nothing was paid for and no request left the Mac. The test state kept
+the keys in memory and the saved chats and settings apart from the person's
+(contract §13.2); the installed `/Applications/Sherpa.app` was not running
+and was not touched. `/usr/bin/log stream --level debug` on subsystem
+`dev.xiyo.sherpa` recorded the app. Orca's `orca computer` read and pressed
+the windows through the accessibility API, sent wheel scrolls and captured
+the windows, all without bringing the app forward, and a scratch program
+listed the app's windows as the window server holds them.
+
+What the build showed:
+
+- **Start.** `info [app:config:test-state] status=active`,
+  `[app:chat:keychain] success`, `[app:history:prepare] records=0
+  temporary_deleted=0 orphaned_deleted=0 key=unchecked`, `[app:history:prune]
+  deleted=0 kept=0`, and the core's `hello` 0.24 s after the first line.
+- **First screen.** Two tiles side by side in a window 560 pt wide. With no
+  provider the AI tile read `No AI connected` with `Connect an AI…`; with the
+  provider and its address and no model it read `https://models.example · no
+  model chosen` with `Open Chat`. The tile's "?" opened a popover: `Chat with
+  an AI`, then `What is sent`, `What the provider keeps`, `Cost` and `What
+  stays on this Mac`. The MCP tile read `Off`; its switch logged
+  `[app:mcp:switch] enabled=true sessions_closed=0 confirmations_withdrawn=0`,
+  lit the dot and showed the tile's "?".
+- **Dock.** `lsappinfo` gave the app's type as `Foreground` while the status
+  window or the chat window was open and as `UIElement` after the last one
+  closed. The Dock and the app switcher themselves were not looked at.
+- **Chat window.** Empty, it said `Ask about your calendar, reminders, mail
+  and messages.` The model in the header was a button before the first turn;
+  its popover listed `sherpa-large`, `sherpa-small` and `sherpa-mini` under a
+  filter field, with a field for a model id and `Ask the Provider Again`.
+  After the first turn the model was text.
+- **Consent.** The first text opened the sheet with `Cancel` and `Continue`.
+  After `Continue` the turn ran and the test domain held `chatConsents`.
+- **A turn.** A Markdown answer streamed in and the conversation followed its
+  end; under it stood the turn's tokens, `3,000 tokens in · 900 out` for the
+  long answer of the script. `Stop` during a turn left `Stopped.` with `Send
+  Again`, and the fake core logged the `cancel`.
+- **Confirmation.** With MCP off, a turn whose call asks the person logged
+  `info [app:confirm:request] id=1 channel=1 kind=chat tool=reminder_delete
+  operation_id=op-test client=sherpa-chat client_version=0` at 03:11:12.103,
+  and the window server held a 460 x 320 pt window of the app on layer 3. The
+  switch went on at 03:11:13.284 and off at 03:11:14.136, both times with
+  `confirmations_withdrawn=0`, and the window stayed. Stopping the turn took
+  it away: `[app:confirm:withdraw] id=1` at 03:11:25.296.
+- **Failures.** A turn that failed after a `state` said `The provider rejected
+  the API key. (HTTP 401)` once, in the conversation, with `Send Again` and
+  `Open Settings…` above the input and no token line. One that failed before
+  any `state` put the text back into the input with the reason in a line
+  above it. A turn that ended at the step limit said `The turn stopped at its
+  limit of steps.` with `9,000 tokens in · 800 out` and `Continue`, which went
+  on to an answer.
+- **Chats.** `New Chat` opened an empty chat on a new channel, which asked for
+  the models again. A saved chat opened from the list at its end.
+- **Settings.** The sheet (Command-comma) held the provider, the base URL, the
+  key, `Keep each chat for 30 days`, `1 chat saved` and `Delete All Chats…`.
+  A key typed into the field and saved read `Saved` with `Replace` and
+  `Remove`, and the field was empty again; none of the 1,247 logged lines of
+  the twelve runs holds the key. `Remove` asked `Remove the API key?` and then
+  read `None`. After `Done` the cursor was in the chat's input.
+- **Quit.** `kill -TERM` ended the app in 0.12 to 0.23 s: `[app:chat:close]
+  channel=1 by=app`, `[app:server:shutdown] status=start
+  outstanding_requests=0 chats_closed=0`, `[app:core:exit] … exit=0`,
+  `status=done`.
+
+Defects of the screen that these runs found, all changed in this change:
+
+| Defect | Change | What holds it |
+| --- | --- | --- |
+| A turn that failed after a `state` said its reason twice, in the conversation and above the input | `ChatSnapshot.noticeIsInTranscript`; the line above the input goes | `ChatDeskTests.saysAFailedTurnOnceAndCountsNoTokensForIt` |
+| The tokens of the turn before stood under a turn that failed or was cut short | `ChatSnapshot.closingDone` | the same test |
+| An input that grew by four lines while the conversation followed its end covered the last lines | the window scrolls to the end when the visible height changes while it follows | the owner's check, contract §13.4 |
+| The input was made anew whenever a turn began or ended, and lost the cursor | one input for every state of the chat (`ChatDeskSnapshot.composer`); only the button beside it changes | `saysWhatThePersonCanDoInTheOpenChat` for the states; the owner's check for the cursor |
+| The header was higher with the model as a button than as text | a minimum height | the owner's check |
+| Return in an empty key field showed the error of a malformed key | an empty field saves and refuses nothing | the owner's check |
+| A conversation shorter than the window began at the bottom | it begins at the top | the owner's check |
+| The date of a saved chat was cut off in the narrow list | the date comes first | the owner's check |
+
+What the runs showed about the frameworks:
+
+- `.defaultScrollAnchor(.bottom)` kept the end in view while the content
+  grew. When the visible height shrank it kept the offset instead, which is
+  the third defect above.
+- A wheel scroll, which the tool delivers in the background, moved the
+  conversation up, and the place held while the answer went on streaming and
+  after the turn ended. Scrolling back to the end made it follow again.
+- Moving the scroll bar by setting its value through the accessibility API is
+  not a person's scroll to SwiftUI: the next growth pulled the conversation
+  back to its end. Read as a defect it led to a change that was taken out
+  again once the wheel showed otherwise.
+- A scratch Swift program: a `UserDefaults(suiteName:)` does not read the keys
+  of the process's own domain, which is why the test state's settings start
+  empty. It does read the launch arguments, and they win over what the app
+  writes: a key given as `-key value` kept that value on screen whatever the
+  app saved. So a run that is to change a setting on screen must not pass it
+  as an argument.
+- The key of the saved chats lives in memory in the test state, so a second
+  run cannot read the chats of the first: it logged `[app:history:prepare]
+  records=0 temporary_deleted=0 orphaned_deleted=1 key=absent` and deleted
+  the file.
+
+What a run in the background could not do: the tool refuses there a click by
+coordinates (so a link inside an answer), a button or menu item whose title
+ends in an ellipsis, a context menu and a pop-up button, and it reaches
+nothing inside a popover. Its window list leaves out the confirmation window,
+so no key press could be aimed at it. A secure text field takes text only as
+typing after the focus has moved into it.
+
+Not measured: the confirmation window's text and what the conversation shows
+after `Allow` or `Decline`, and where the cursor is once that window is gone;
+the sheet a link opens and its `Open Link`; choosing a model, a provider or a
+retention, and the question a shorter retention asks; deleting a chat or all
+chats; Return during Korean composition; the main menu, copy and paste; a
+provider with a fixed origin; a build without the test state, which has no
+profile and so shows the chat as not available; the Dock icon and the app
+switcher by eye; macOS 14; a real keychain, a real core and a real provider.
+These are the owner's checks of contract §13.4.
+
+What the runs did to this Mac: the test app's windows were on the screen
+while it ran. The confirmation window activates the app and comes to the
+centre of the screen, and it did so twice, each time for at most its 30
+seconds. After the `Remove the API key?` alert `lsappinfo` showed the app in
+front. The person's defaults domain `dev.xiyo.sherpa` read the same before
+and after, `~/Library/Application Support/Sherpa/` gained no `chats/`, and
+the test state keeps the chat's keys out of the keychain.
+
 ## 2026-12-01 — How Foundation reads a model's answer as Markdown: what an image, HTML and a link become, and how long a long answer takes (bunny-holes/sherpa#67)
 
 This Mac (macOS 27.3 26C5035r, Xcode 27.2 27B52, Swift 6.4.2). Two scratch

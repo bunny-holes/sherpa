@@ -106,11 +106,17 @@ and turning it off closes the open sessions and the confirmation windows of
 their calls. Each `confirm` names the channel its call came on: the app tells
 who asks by that channel's kind in its own table, never by the client name an
 agent reports about itself, and answers a confirm from a channel that is not
-open `unavailable` without a window (contract §9). The status window holds the
-switch; while it is on, the switch's help button opens the commands that
+open `unavailable` without a window (contract §9). The status window is the
+app's first screen: two tiles side by side, the AI chat and the MCP switch,
+with the how-to behind each tile's help button (ADR-0012 decision 6, contract
+§2 "첫 화면"). While the switch is on, its help button opens the commands that
 register the bundled relay with Claude Code and Codex. The app copies them and
-never writes an agent's configuration (contract §2 "MCP 켜기와 연결 안내"). The app and relay are not released yet (notarized cask,
-bunny-holes/sherpa#31), and the CLI keeps the helper path above until then.
+never writes an agent's configuration (contract §2 "MCP 켜기와 연결 안내").
+The app is a menu bar app, and it shows in the Dock and the app switcher only
+while its status window or chat window is open (owner decision 2026-11-30,
+[ADR-0010](../adr/0010-menu-bar-app-and-mcp.md)). The app and relay are not
+released yet (notarized cask, bunny-holes/sherpa#31), and the CLI keeps the
+helper path above until then.
 
 The one network connection a Sherpa process makes is the core's HTTPS request
 to the provider origin the person chose, and today a chat channel's model list
@@ -127,7 +133,10 @@ conversation back on a new channel once the one under the chat has ended
 session: it is everything the chat window does that is not drawing, which is
 the one open chat, the saved chats, the provider keys, the consent to send a
 conversation to a provider, and how long saved chats stay (contract §7.11
-"앱의 채팅 데스크"). No window draws the desk yet (bunny-holes/sherpa#67). The
+"앱의 채팅 데스크"). The chat window, in the app target
+(`apple/sherpa-app/App/`), draws what the desk shows and hands it what the
+person does; it touches no keychain, file or core itself (contract §2 "채팅
+창"). The
 core reads only the pipes
 the app opened for it (contract §7.1), listens on no socket, and reads no
 configuration from the directory it runs in: its build turns off the `.env`,
@@ -166,17 +175,24 @@ keychain through `SherpaAppChat` (`KeychainSecretStore`, `APIKeyStore`). The
 same module holds the app's side of `sherpa.chat.v1` (`ChatRequest`,
 `ChatEvent`), the saved chats (`ChatRecordFile`, `ChatHistoryStore`) and the
 session that runs one chat over the server's channels (`ChatSession`), so it
-depends on `SherpaAppServer`. It also holds what the chat window will draw:
+depends on `SherpaAppServer`. It also holds what the chat window draws:
 the desk (`ChatDesk`), the settings it keeps in the app's defaults
 (`ChatPreferences`, contract §3 "채팅 설정"), and the reader that turns a
 model's answer into blocks without fetching anything (`ChatMarkdown`, contract
 §7.11 "모델 답 그리기"). The gate runs a session against the built core
-with a loopback port where nothing listens as its provider (contract §13.3). No
-window uses the module yet (bunny-holes/sherpa#67). A build without the provisioning
+with a loopback port where nothing listens as its provider (contract §13.3),
+and a fake core that answers from a script takes the server and a session
+through whole turns, a confirmation among them (`ScriptedChatTests`, contract
+§13.2). A build without the provisioning
 profile of the App ID cannot use that keychain: its writes fail with
 `errSecMissingEntitlement` while a query still answers "not found", so the
-store proves the keychain usable before it reports a secret missing
-(bunny-holes/sherpa#65). The owner decided on 2026-11-22
+store proves the keychain usable before it reports a secret missing, and the
+app shows the chat as not available in that build rather than keep a key
+anywhere else (bunny-holes/sherpa#65). No build has that profile yet, so the
+chat runs today only in a DEBUG build started with `SHERPA_TEST_STATE_FOLDER`,
+which keeps the keys in memory and the saved chats and settings apart from the
+person's; a release build does not read that variable (contract §13.2). The
+owner decided on 2026-11-22
 that the app stores chat history, within the exception to the content-archive
 rule below.
 
@@ -186,19 +202,21 @@ source of truth for communication content. Sherpa reads their local stores
 read-only and never retains message or mail bodies in a long-lived content
 archive. It stores a minimal owner-only control/provenance ledger and keeps
 selected exact evidence in memory or an encrypted hard-TTL spill for one
-workflow. The one exception, once the in-app chat lands, is its history (owner
-decision 2026-11-22, [ADR-0012](../adr/0012-in-app-chat.md)): `Sherpa.app` will
-keep each conversation, including the mail and message text its tool results
+workflow. The one exception is the history of the in-app chat (owner
+decision 2026-11-22, [ADR-0012](../adr/0012-in-app-chat.md)): `Sherpa.app`
+keeps each conversation, including the mail and message text its tool results
 carried, only on this Mac, encrypted with a key in its data protection keychain
 and excluded from Time Machine, until the person deletes it or the retention
 they chose runs out, at most 90 days after the conversation's last turn. The
 core writes no conversation to disk: it sends a chat's conversation to the app
-as a `state` whenever it changes, and `Sherpa.app` will keep the last one with
-that history and give it back in a `resume` to continue the chat
-(app-connection-v1 §7.11). The store for it exists: one file a conversation
+as a `state` whenever it changes, and `Sherpa.app` keeps the last one with
+that history and gives it back in a `resume` to continue the chat
+(app-connection-v1 §7.11). The store is one file a conversation
 under `~/Library/Application Support/Sherpa/chats/`, sealed with AES-256-GCM,
 of which the app is the only writer and which the core and the relay never
-open (app-connection-v1 §3).
+open (app-connection-v1 §3). A build that cannot use that keychain has no key
+to seal a chat with, and its chat window offers no chat
+(bunny-holes/sherpa#65).
 
 No external messaging CLI is involved. iMessage reads `~/Library/Messages/chat.db`
 and KakaoTalk reads its SQLCipher database with a key derived in the core from
