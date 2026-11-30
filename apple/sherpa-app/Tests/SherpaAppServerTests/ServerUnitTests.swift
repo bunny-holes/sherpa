@@ -720,3 +720,108 @@ func asksWhetherADescriptorIsOpenWithoutMeetingOneOfTheShell(_ number: Int32) {
     // Standard output is open in every shell, so the question can also answer `open`.
     #expect(printedByShell("/bin/sh", descriptorState(STDOUT_FILENO)) == "open")
 }
+
+// MARK: chat channels (contract §7.3, §7.11)
+
+@Test func sendsAChatMessageOnlyWhenADataFrameCanCarryIt() {
+    #expect(ChatChannel.isDataBody(Data(#"{"type":"cancel"}"#.utf8)))
+    #expect(!ChatChannel.isDataBody(Data()))
+    // A line feed ends the frame, so the rest would be read as a frame of its own (§7.2).
+    #expect(!ChatChannel.isDataBody(Data("{\n}".utf8)))
+    #expect(!ChatChannel.isDataBody(Data("{}\n".utf8)))
+    #expect(ChatChannel.isDataBody(Data(repeating: 0x61, count: MuxLimits.data)))
+    #expect(!ChatChannel.isDataBody(Data(repeating: 0x61, count: MuxLimits.data + 1)))
+}
+
+/// Writes down what a chat's receiver hears, in order.
+private final class ChatRecorder: ChatChannelReceiver, @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+    private var refusing = false
+    private var whileRefusing: (() -> Void)?
+
+    var heard: [String] { lock.withLock { lines } }
+
+    /// Refuses the next message, after running `then`.
+    func refuseNext(then: (() -> Void)? = nil) {
+        lock.withLock {
+            refusing = true
+            whileRefusing = then
+        }
+    }
+
+    func received(_ message: Data, on channel: UInt64) -> Bool {
+        let (refuse, then) = lock.withLock {
+            defer {
+                refusing = false
+                whileRefusing = nil
+            }
+            return (refusing, whileRefusing)
+        }
+        let text = String(decoding: message, as: UTF8.self)
+        lock.withLock { lines.append("\(refuse ? "refused" : "received") \(channel) \(text)") }
+        then?()
+        return !refuse
+    }
+
+    func receivedAfterClose(_ message: Data, on channel: UInt64) {
+        lock.withLock { lines.append("late \(channel) \(String(decoding: message, as: UTF8.self))") }
+    }
+
+    func ended(_ end: ChatChannelEnd, on channel: UInt64) {
+        lock.withLock { lines.append("ended \(channel) \(end.logFields)") }
+    }
+}
+
+@Test func tellsAChatsReceiverOfOneEndAndOfNothingOpenAfterIt() {
+    let recorder = ChatRecorder()
+    let chat = ChatEntry(number: 4, generation: 1, receiver: recorder)
+    #expect(chat.deliver(Data("a".utf8)))
+    chat.end(.closedByCore(reason: "chat_limit"))
+    chat.end(.coreEnded)
+    #expect(!chat.close())
+    #expect(recorder.heard == ["received 4 a", "ended 4 end=closed_by_core reason=chat_limit"])
+}
+
+@Test func handsAChatTheAppClosedWhatCrossedItsClose() {
+    let recorder = ChatRecorder()
+    let chat = ChatEntry(number: 2, generation: 1, receiver: recorder)
+    #expect(chat.close())
+    #expect(!chat.close())
+    // What the core wrote before it read the close is still the chat's (§7.3), and no end
+    // follows: the app closed it.
+    #expect(chat.deliver(Data("state".utf8)))
+    chat.end(.coreEnded)
+    chat.end(.shuttingDown)
+    #expect(recorder.heard == ["late 2 state"])
+}
+
+@Test func endsAChatWhoseReceiverRefusesAsSlowConsumerOnce() {
+    let recorder = ChatRecorder()
+    let chat = ChatEntry(number: 7, generation: 1, receiver: recorder)
+    recorder.refuseNext()
+    #expect(!chat.deliver(Data("a".utf8)))
+    // The channel ended on this side, so what follows crossed that end.
+    #expect(chat.deliver(Data("b".utf8)))
+    chat.end(.coreEnded)
+    #expect(recorder.heard == ["refused 7 a", "ended 7 end=slow_consumer", "late 7 b"])
+}
+
+@Test func leavesAChatItsReceiverClosedWhileRefusingClosedByTheApp() {
+    let recorder = ChatRecorder()
+    let chat = ChatEntry(number: 3, generation: 1, receiver: recorder)
+    // The delivery lock is recursive: the receiver closes its own channel from inside a call.
+    recorder.refuseNext { #expect(chat.close()) }
+    #expect(chat.deliver(Data("a".utf8)))
+    #expect(recorder.heard == ["refused 3 a"])
+}
+
+@Test func writesTheEndOfAChatAsLogFields() {
+    #expect(ChatChannelEnd.closedByCore(reason: "chat_limit").logFields == "end=closed_by_core reason=chat_limit")
+    #expect(ChatChannelEnd.closedByCore(reason: nil).logFields == "end=closed_by_core reason=none")
+    // The reason is the core's word: it cannot add a field to the line.
+    #expect(ChatChannelEnd.closedByCore(reason: "a b=c").logFields == "end=closed_by_core reason=invalid")
+    #expect(ChatChannelEnd.coreEnded.logFields == "end=core_ended")
+    #expect(ChatChannelEnd.shuttingDown.logFields == "end=shutting_down")
+    #expect(ChatChannelEnd.slowConsumer.logFields == "end=slow_consumer")
+}

@@ -11,6 +11,12 @@ import SherpaAppServer
 //
 // The MCP switch starts as `--mcp on|off` says, off without it as in the app's first launch,
 // and a line `mcp on` or `mcp off` on standard input turns it as the app's toggle does.
+//
+// The lines `chat open`, `chat send N <message>` and `chat close N` stand for the app's chat
+// (contract §7.11): they open a chat channel, send one body on channel N and close it. The
+// receiver of a channel logs what it hears. `chat refuse N` makes it turn the next message
+// away as a full queue does, and `--chat-state-delay <seconds>` is how long it takes to keep a
+// conversation state.
 
 /// `--print-configuration`: what this build resolves from its environment, one field a line.
 func printConfiguration() -> Never {
@@ -58,6 +64,61 @@ struct ScriptedConfirmations: ConfirmationPort {
     }
 }
 
+/// The fields of a chat message a test looks for. A test program's log: the app's receiver logs
+/// nothing of a message.
+func chatFields(_ message: Data) -> String {
+    guard let object = try? JSONSerialization.jsonObject(with: message) as? [String: Any] else { return "type=none" }
+    var fields = "type=\(logToken(object["type"] as? String))"
+    for key in ["in_reply_to", "code"] {
+        if let value = object[key] as? String { fields += " \(key)=\(logToken(value))" }
+    }
+    return fields
+}
+
+final class LoggingChatReceiver: ChatChannelReceiver, @unchecked Sendable {
+    private let logger: SherpaLogger
+    private let stateDelay: Double
+    private let lock = NSLock()
+    private var refusing = false
+
+    init(logger: SherpaLogger, stateDelay: Double) {
+        self.logger = logger
+        self.stateDelay = stateDelay
+    }
+
+    func refuseNext() {
+        lock.withLock { refusing = true }
+    }
+
+    func received(_ message: Data, on channel: UInt64) -> Bool {
+        let refuse = lock.withLock {
+            defer { refusing = false }
+            return refusing
+        }
+        guard !refuse else {
+            logger.info("testhost:chat:received", "channel=\(channel) status=refused bytes=\(message.count)")
+            return false
+        }
+        let fields = chatFields(message)
+        if fields.hasPrefix("type=state") {
+            // The time the state takes to reach the disk.
+            if stateDelay > 0 { Thread.sleep(forTimeInterval: stateDelay) }
+            logger.info("testhost:chat:state", "channel=\(channel) status=kept bytes=\(message.count)")
+        } else {
+            logger.info("testhost:chat:received", "channel=\(channel) \(fields) bytes=\(message.count)")
+        }
+        return true
+    }
+
+    func receivedAfterClose(_ message: Data, on channel: UInt64) {
+        logger.info("testhost:chat:late", "channel=\(channel) \(chatFields(message)) bytes=\(message.count)")
+    }
+
+    func ended(_ end: ChatChannelEnd, on channel: UInt64) {
+        logger.info("testhost:chat:ended", "channel=\(channel) \(end.logFields)")
+    }
+}
+
 signal(SIGPIPE, SIG_IGN)
 let environment = ProcessInfo.processInfo.environment
 let logger = SherpaLogger.standardError(threshold: LogLevel.threshold(environment: environment))
@@ -65,6 +126,7 @@ var version = "0.0.0"
 var decision: ConfirmationDecision? = .approved
 var timing = ServerTiming()
 var mcpEnabled = false
+var chatStateDelay = 0.0
 var arguments = Array(CommandLine.arguments.dropFirst())
 while !arguments.isEmpty {
     let name = arguments.removeFirst()
@@ -79,6 +141,7 @@ while !arguments.isEmpty {
     case "--restart-scale": timing.restartScale = Double(value) ?? 1
     case "--hello-timeout": timing.helloTimeout = Double(value) ?? 10
     case "--exit-handling-delay": timing.exitHandlingDelay = Double(value) ?? 0
+    case "--chat-state-delay": chatStateDelay = Double(value) ?? 0
     case "--mcp":
         guard value == "on" || value == "off" else {
             logger.error("testhost:cli:arguments", "reason=invalid_mcp_value")
@@ -131,12 +194,45 @@ terminate.setEventHandler { @Sendable in
     exit(0)
 }
 terminate.resume()
+let stateDelay = chatStateDelay
 Thread.detachNewThread {
+    var chats: [UInt64: (channel: ChatChannel, receiver: LoggingChatReceiver)] = [:]
     while let line = readLine() {
         switch line {
         case "mcp on": server.setMCPEnabled(true)
         case "mcp off": server.setMCPEnabled(false)
-        default: logger.warn("testhost:control:read", "reason=unknown_command")
+        case "chat open":
+            let receiver = LoggingChatReceiver(logger: logger, stateDelay: stateDelay)
+            switch server.openChat(receiver: receiver) {
+            case let .success(channel):
+                chats[channel.number] = (channel, receiver)
+                logger.info("testhost:chat:open", "channel=\(channel.number)")
+            case .failure(.shuttingDown):
+                logger.warn("testhost:chat:open", "status=failed reason=shutting_down")
+            case .failure(.coreNotReady):
+                logger.warn("testhost:chat:open", "status=failed reason=core_not_ready")
+            }
+        default:
+            // `chat send N <message>`, `chat close N`, `chat refuse N`.
+            let words = line.split(separator: " ", maxSplits: 3, omittingEmptySubsequences: false)
+            guard words.count >= 3, words[0] == "chat", let number = UInt64(words[2]), let chat = chats[number] else {
+                logger.warn("testhost:control:read", "reason=unknown_command")
+                continue
+            }
+            switch words[1] {
+            case "send":
+                let message = Data((words.count == 4 ? words[3] : "").utf8)
+                let outcome = chat.channel.send(message)
+                logger.info(
+                    "testhost:chat:send", "channel=\(number) outcome=\(outcome.rawValue) bytes=\(message.count)")
+            case "close":
+                chat.channel.close()
+                logger.info("testhost:chat:close", "channel=\(number)")
+            case "refuse":
+                chat.receiver.refuseNext()
+            default:
+                logger.warn("testhost:control:read", "reason=unknown_command")
+            }
         }
     }
 }

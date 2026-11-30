@@ -443,6 +443,10 @@ extension Child {
     }
 }
 
+/// A planner request the test host answers in process, without a permission (contract §8).
+let plannerCapabilitiesRequest =
+    #"{"kind":"request","protocol_version":"2.0.0","application_contract":"sherpa.planner.v2","request_id":"app-1","operation_id":"app-1","capability":"capabilities","payload":{"schema":"sherpa.planner.capabilities.request.v2"},"deadline_ms":30000,"idempotency_key":"app-1","policy":{"effect":"read","required_evidence":"none","artifact_directory":null}}"#
+
 /// The value of `name=value` in a log line.
 func field(_ name: String, in line: String) -> String? {
     line.split(separator: " ").first { $0.hasPrefix(name + "=") }.map { String($0.dropFirst(name.count + 1)) }

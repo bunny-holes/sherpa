@@ -174,10 +174,12 @@ struct ConfirmationView: View {
 }
 
 /// Who asks, as the window says it: the kind of the channel the call came on, and for an MCP
-/// client the name and version it gives itself, shown as only that (contract §9).
+/// client the name and version it gives itself, shown as only that (contract §9). A chat's
+/// client is a name the core gives every chat, so the window does not show it.
 private func asker(_ source: MuxChannelKind, _ request: ConfirmationRequest) -> String {
     switch source {
     case .mcp: "An MCP agent that calls itself \(request.clientName) \(request.clientVersion)"
+    case .chat: "The chat in Sherpa"
     }
 }
 

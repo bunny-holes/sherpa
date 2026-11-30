@@ -4,7 +4,8 @@ import SherpaAppConnection
 import SherpaWorkerProtocol
 
 // A stand-in for `sherpa-core app serve` that speaks the frames of contract §7 and §14,
-// driven by MCP-shaped test messages from the relay. It receives only the environment the
+// driven by MCP-shaped test messages from the relay and by the test messages of a chat channel
+// (`handleChat`). It receives only the environment the
 // app passes (§7.1), so it reads its script from $TMPDIR/fake-core.json and appends what
 // it saw to $TMPDIR/fake-core.log for the test to read. Test program; never shipped.
 
@@ -77,6 +78,10 @@ if mode == "exit-at-start" {
 // Touched only on the `state` queue.
 nonisolated(unsafe) var helloAnswered = false
 nonisolated(unsafe) var openChannels: Set<UInt64> = []
+nonisolated(unsafe) var chatChannels: Set<UInt64> = []
+/// What a chat channel still writes when the app closes it, as frames that crossed the close:
+/// `data` bodies, then a `close` of its own when the test names its reason.
+nonisolated(unsafe) var afterClose: [UInt64: (messages: [JSONValue], close: String?)] = [:]
 nonisolated(unsafe) var nextRequest: UInt64 = 1
 nonisolated(unsafe) var waitingResponses: [UInt64: (channel: UInt64, id: JSONValue)] = [:]
 nonisolated(unsafe) var waitingConfirmations: [UInt64: (channel: UInt64, id: JSONValue)] = [:]
@@ -101,42 +106,9 @@ func handleMessage(_ channel: UInt64, _ body: Data) {
     case "echo":
         result(channel, id, ["channel": .integer(Int64(channel)), "pid": .integer(Int64(getpid()))])
     case "worker":
-        let requestID = nextRequest
-        nextRequest += 1
-        waitingResponses[requestID] = (channel, id)
-        let worker = params["worker"] ?? "planner"
-        let request = params["request"] ?? [:]
-        emit(
-            channel: 0, type: "request",
-            json: #"{"id":\#(requestID),"worker":\#(encode(worker)),"request":\#(encode(request))}"#)
+        askWorker(channel, id: id, worker: params["worker"] ?? "planner", request: params["request"] ?? [:])
     case "confirm":
-        let requestID = nextRequest
-        nextRequest += 1
-        waitingConfirmations[requestID] = (channel, id)
-        let lines = params["lines"] ?? [["label": "Reminder", "value": "test"]]
-        let title = params["title"] ?? "Delete a reminder"
-        // The channel of the call (contract §9); `channel` names another or no number at all, as a core
-        // that got it wrong.
-        let asking = params["channel"] ?? .integer(Int64(channel))
-        let frame =
-            #"{"id":\#(requestID),"tool":"reminder_delete","operation_id":"op-test","channel":\#(encode(asking)),"client":{"name":"fake","version":"0"},"title":\#(encode(title)),"lines":\#(encode(lines)),"timeout_ms":30000}"#
-        // `delay_ms`: the request goes out later, as one whose preview read was slow.
-        if let delay = params["delay_ms"]?.integer {
-            state.asyncAfter(deadline: .now() + .milliseconds(delay)) {
-                record("confirm \(requestID) sent")
-                emit(channel: 0, type: "confirm", json: frame)
-            }
-        } else {
-            emit(channel: 0, type: "confirm", json: frame)
-        }
-        if let after = params["withdraw_after_ms"]?.integer {
-            state.asyncAfter(deadline: .now() + .milliseconds(after)) {
-                guard let waiting = waitingConfirmations.removeValue(forKey: requestID) else { return }
-                emit(channel: 0, type: "withdraw", json: #"{"id":\#(requestID)}"#)
-                record("withdraw \(requestID)")
-                result(waiting.channel, waiting.id, ["decision": "withdrawn"])
-            }
-        }
+        askConfirmation(channel, id: id, params: params, client: "fake")
     case "flood":
         let frames = params["frames"]?.integer ?? 1
         let bytes = params["bytes"]?.integer ?? 1_024
@@ -162,6 +134,87 @@ func handleMessage(_ channel: UInt64, _ body: Data) {
         emit(
             channel: channel, type: "data",
             json: encode(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Method not found"]]))
+    }
+}
+
+/// A work request on channel 0 (contract §8). Its answer goes to `channel` as the result of `id`.
+func askWorker(_ channel: UInt64, id: JSONValue, worker: JSONValue, request: JSONValue) {
+    let requestID = nextRequest
+    nextRequest += 1
+    waitingResponses[requestID] = (channel, id)
+    emit(
+        channel: 0, type: "request",
+        json: #"{"id":\#(requestID),"worker":\#(encode(worker)),"request":\#(encode(request))}"#)
+}
+
+/// A confirmation request on channel 0 for a call of `channel` (contract §9). `client` is what
+/// the core passes on: an MCP client's own word, or `sherpa-chat` for a chat.
+func askConfirmation(_ channel: UInt64, id: JSONValue, params: JSONObject, client: String) {
+    let requestID = nextRequest
+    nextRequest += 1
+    waitingConfirmations[requestID] = (channel, id)
+    let lines = params["lines"] ?? [["label": "Reminder", "value": "test"]]
+    let title = params["title"] ?? "Delete a reminder"
+    // The channel of the call; `channel` names another or no number at all, as a core that got it
+    // wrong.
+    let asking = params["channel"] ?? .integer(Int64(channel))
+    let frame =
+        #"{"id":\#(requestID),"tool":"reminder_delete","operation_id":"op-test","channel":\#(encode(asking)),"client":{"name":\#(encode(.string(client))),"version":"0"},"title":\#(encode(title)),"lines":\#(encode(lines)),"timeout_ms":30000}"#
+    // `delay_ms`: the request goes out later, as one whose preview read was slow.
+    if let delay = params["delay_ms"]?.integer {
+        state.asyncAfter(deadline: .now() + .milliseconds(delay)) {
+            record("confirm \(requestID) sent")
+            emit(channel: 0, type: "confirm", json: frame)
+        }
+    } else {
+        emit(channel: 0, type: "confirm", json: frame)
+    }
+    if let after = params["withdraw_after_ms"]?.integer {
+        state.asyncAfter(deadline: .now() + .milliseconds(after)) {
+            guard let waiting = waitingConfirmations.removeValue(forKey: requestID) else { return }
+            emit(channel: 0, type: "withdraw", json: #"{"id":\#(requestID)}"#)
+            record("withdraw \(requestID)")
+            result(waiting.channel, waiting.id, ["decision": "withdrawn"])
+        }
+    }
+}
+
+/// The test messages of a chat channel. They are not `sherpa.chat.v1`: the app's server passes
+/// a chat's bodies on unread, so a test says what the core should write.
+func handleChat(_ channel: UInt64, _ body: Data) {
+    guard let message = try? JSONDecoder().decode(JSONObject.self, from: body), let type = message["type"]?.string
+    else {
+        record("chat \(channel) not-json bytes=\(body.count)")
+        return
+    }
+    record("chat \(channel) type=\(type) bytes=\(body.count)")
+    switch type {
+    case "echo":
+        emit(
+            channel: channel, type: "data",
+            json: encode(["type": "echo", "channel": .integer(Int64(channel)), "pid": .integer(Int64(getpid()))]))
+    case "say":
+        // Each of `messages` as one `data`, then the work request of `then_worker`, back to back.
+        for said in message["messages"]?.array ?? [] {
+            emit(channel: channel, type: "data", json: encode(said))
+        }
+        if let request = message["then_worker"] {
+            askWorker(channel, id: .null, worker: "planner", request: request)
+        }
+    case "after_close":
+        afterClose[channel] = (message["messages"]?.array ?? [], message["then_close"]?.string)
+    case "confirm":
+        askConfirmation(channel, id: .null, params: message, client: "sherpa-chat")
+    case "close":
+        chatChannels.remove(channel)
+        emit(channel: channel, type: "close", json: encode(["reason": message["reason"] ?? "server_closed"]))
+    case "exit":
+        record("exit \(message["code"]?.integer ?? 1)")
+        exit(Int32(message["code"]?.integer ?? 1))
+    default:
+        emit(
+            channel: channel, type: "data",
+            json: #"{"type":"error","in_reply_to":null,"code":"invalid_message","retryable":false,"status":null}"#)
     }
 }
 
@@ -199,28 +252,52 @@ func handle(_ frame: MuxFrame) {
             record("confirmation-late \(id) \(decision)")
         }
     case (let channel, "open"):
-        // {"kind":"<word>"} since Mux 2 (contract §7.3). The core serves `mcp` and `chat` (§7.11); this fake
-        // serves `mcp` only and closes any other kind, as the core closes a kind it does not serve.
+        // {"kind":"<word>"} since Mux 2 (contract §7.3). As the core, this fake serves `mcp` and
+        // `chat` (§7.11), as many chats as `chat_limit` in the script says (four without it), and
+        // closes any other kind.
         guard let body, Set(body.keys) == ["kind"], case let .string(kind)? = body["kind"], isKindWord(kind) else {
             violation("mux.frame_invalid")
         }
-        guard !openChannels.contains(channel) else { violation("mux.unexpected_frame") }
-        guard kind == MuxChannelKind.mcp.rawValue else {
+        guard !openChannels.contains(channel), !chatChannels.contains(channel) else {
+            violation("mux.unexpected_frame")
+        }
+        switch kind {
+        case MuxChannelKind.mcp.rawValue:
+            openChannels.insert(channel)
+        case MuxChannelKind.chat.rawValue:
+            guard chatChannels.count < script["chat_limit"]?.integer ?? 4 else {
+                record("open \(channel) kind=\(kind) refused")
+                emit(channel: channel, type: "close", json: #"{"reason":"chat_limit"}"#)
+                return
+            }
+            chatChannels.insert(channel)
+        default:
             record("open \(channel) kind=\(kind) refused")
             emit(channel: channel, type: "close", json: #"{"reason":"unsupported_kind"}"#)
             return
         }
-        openChannels.insert(channel)
         record("open \(channel) kind=\(kind)")
     case (let channel, "data"):
-        guard openChannels.contains(channel), let data = frame.body else {
+        guard let data = frame.body, openChannels.contains(channel) || chatChannels.contains(channel) else {
             record("data \(channel) dropped")
             return
         }
-        handleMessage(channel, data)
+        if chatChannels.contains(channel) {
+            handleChat(channel, data)
+        } else {
+            handleMessage(channel, data)
+        }
     case (let channel, "close"):
         openChannels.remove(channel)
+        chatChannels.remove(channel)
         record("close \(channel) reason=\(body?["reason"]?.string ?? "none")")
+        // What the core had written before it read the close (contract §7.3).
+        if let late = afterClose.removeValue(forKey: channel) {
+            for message in late.messages { emit(channel: channel, type: "data", json: encode(message)) }
+            if let reason = late.close {
+                emit(channel: channel, type: "close", json: encode(["reason": .string(reason)]))
+            }
+        }
     default:
         violation("mux.unexpected_frame")
     }
